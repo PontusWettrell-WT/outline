@@ -44,6 +44,87 @@ describe("VerificationRules", () => {
       expect(d).not.toEqual(c);
     });
 
+    it("ignores comments on text and on images", async () => {
+      const image = {
+        type: "image",
+        attrs: { src: "/images/a.png", alt: null },
+      };
+      const document = await buildDocument({
+        content: {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "Hello " },
+                { type: "text", text: "world", marks: [{ type: "bold" }] },
+              ],
+            },
+            image,
+          ],
+        },
+      });
+      const before = VerificationRules.contentHash(await reload(document.id));
+
+      const commented = await reload(document.id);
+      commented.content = {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Hel" },
+              {
+                type: "text",
+                text: "lo ",
+                marks: [
+                  { type: "comment", attrs: { id: "c1", userId: "u1" } },
+                ],
+              },
+              {
+                type: "text",
+                text: "world",
+                marks: [
+                  { type: "bold" },
+                  {
+                    type: "comment",
+                    attrs: { id: "c1", userId: "u1", resolved: true },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            ...image,
+            attrs: {
+              ...image.attrs,
+              marks: [{ type: "comment", attrs: { id: "c2", userId: "u1" } }],
+            },
+          },
+        ],
+      };
+      await commented.save();
+      expect(VerificationRules.contentHash(await reload(document.id))).toEqual(
+        before
+      );
+
+      const edited = await reload(document.id);
+      edited.content = {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Hello there" }],
+          },
+          image,
+        ],
+      };
+      await edited.save();
+      expect(
+        VerificationRules.contentHash(await reload(document.id))
+      ).not.toEqual(before);
+    });
+
     it("ignores icon and fullWidth", async () => {
       const document = await buildDocument();
       const before = VerificationRules.contentHash(await reload(document.id));

@@ -148,6 +148,53 @@ describe("VerificationProcessor", () => {
     );
   });
 
+  it("stays verified when a comment is added", async () => {
+    const { user, document, verification } = await setupVerified();
+    await document.update({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Hello world" }],
+          },
+        ],
+      },
+    });
+    const stored = await Document.findByPk(document.id, {
+      rejectOnEmpty: true,
+    });
+    await verification.update({
+      verifiedHash: VerificationRules.contentHash(stored),
+    });
+
+    await document.update({
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Hello " },
+              {
+                type: "text",
+                text: "world",
+                marks: [{ type: "comment", attrs: { id: "c1" } }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await processor.perform(
+      documentEvent("documents.update", document, user.id)
+    );
+
+    expect((await reload(verification.id)).status).toEqual(
+      VerificationStatus.Verified
+    );
+  });
+
   it("unverifies when an older revision is restored", async () => {
     const { user, document, verification } = await setupVerified();
     const revision = await Revision.buildFromDocument(document).save();

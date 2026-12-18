@@ -2,6 +2,7 @@ import { createHash } from "crypto";
 import { addMonths } from "date-fns";
 import { Op } from "sequelize";
 import { CollectionPermission, DocumentPermission } from "@shared/types";
+import type { JSONValue, ProsemirrorData } from "@shared/types";
 import { can } from "@server/policies";
 import {
   Document,
@@ -22,17 +23,21 @@ const WritePermissions: string[] = [
 /** Pure-ish rule helpers for document ownership and verification. */
 export class VerificationRules {
   /**
-   * Computes a hash of the title and content of a document. The document must
-   * be loaded from the database so that JSONB key order is stable.
+   * Computes a hash of the title and content of a document. Comment marks are
+   * left out, so adding, resolving or deleting an inline comment does not
+   * change the hash. The document must be loaded from the database so that
+   * JSONB key order is stable.
    *
    * @param document the document to hash.
    * @returns the SHA-256 hex digest of the title and content.
    */
   static contentHash(document: Document): string {
+    const content = document.content
+      ? withoutComments(document.content)
+      : document.content;
+
     return createHash("sha256")
-      .update(
-        JSON.stringify({ title: document.title, content: document.content })
-      )
+      .update(JSON.stringify({ title: document.title, content }))
       .digest("hex");
   }
 
@@ -209,4 +214,75 @@ export class VerificationRules {
     });
     return !!membership;
   }
+}
+
+const CommentMark = "comment";
+
+/**
+ * Removes comment marks from a node and its descendants, both text marks and
+ * the marks stored in `attrs.marks` on nodes such as images. Adjacent text
+ * nodes that end up with the same marks are joined, as the editor would.
+ *
+ * @param node the node in JSON form.
+ * @returns a copy of the node without comment marks.
+ */
+function withoutComments<T extends ProsemirrorData>(node: T): T {
+  const result: T = { ...node };
+
+  if (node.marks) {
+    const marks = node.marks.filter((mark) => mark.type !== CommentMark);
+    if (marks.length) {
+      result.marks = marks;
+    } else {
+      delete result.marks;
+    }
+  }
+
+  if (node.attrs && Array.isArray(node.attrs.marks)) {
+    const attrs = { ...node.attrs };
+    const marks = node.attrs.marks.filter((mark) => !isCommentMark(mark));
+    if (marks.length) {
+      attrs.marks = marks;
+    } else {
+      delete attrs.marks;
+    }
+    result.attrs = attrs;
+  }
+
+  if (node.content) {
+    result.content = joinText(node.content.map(withoutComments));
+  }
+
+  return result;
+}
+
+function isCommentMark(mark: JSONValue): boolean {
+  return (
+    typeof mark === "object" &&
+    mark !== null &&
+    !Array.isArray(mark) &&
+    mark.type === CommentMark
+  );
+}
+
+function joinText(nodes: ProsemirrorData[]): ProsemirrorData[] {
+  const joined: ProsemirrorData[] = [];
+
+  for (const node of nodes) {
+    const previous = joined[joined.length - 1];
+    if (
+      previous?.type === "text" &&
+      node.type === "text" &&
+      JSON.stringify(previous.marks ?? []) === JSON.stringify(node.marks ?? [])
+    ) {
+      joined[joined.length - 1] = {
+        ...previous,
+        text: `${previous.text ?? ""}${node.text ?? ""}`,
+      };
+    } else {
+      joined.push(node);
+    }
+  }
+
+  return joined;
 }
