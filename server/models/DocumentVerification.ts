@@ -16,9 +16,9 @@ import {
 import {
   MaxVerificationPeriodMonths,
   MinVerificationPeriodMonths,
-  OutdatedReasonKind,
   VerificationStatus,
 } from "plugins/verification/shared/types";
+import type { OutdatedReasonKind } from "plugins/verification/shared/types";
 import { ValidationError } from "@server/errors";
 import Document from "./Document";
 import Group from "./Group";
