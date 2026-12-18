@@ -7,7 +7,7 @@ import type {
 } from "plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import { client } from "~/utils/ApiClient";
-import { useVerification } from "./useVerification";
+import { clearVerificationCache, useVerification } from "./useVerification";
 
 vi.mock("~/utils/ApiClient", () => ({
   client: { post: vi.fn() },
@@ -67,6 +67,7 @@ function renderHook() {
 describe("useVerification", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    clearVerificationCache();
     post.mockReset();
     post.mockResolvedValue({ data: makeInfo("unverified") });
   });
@@ -131,5 +132,23 @@ describe("useVerification", () => {
     });
     expect(hook.result.current?.info?.status).toBe("verified");
     await hook.unmount();
+  });
+
+  it("shares info between hook instances of the same document", async () => {
+    const a = renderHook();
+    const b = renderHook();
+    await a.render(fakeDocument("doc-1", "2026-01-01"));
+    await b.render(fakeDocument("doc-1", "2026-01-01"));
+    expect(b.result.current?.info?.status).toBe("unverified");
+
+    post.mockResolvedValueOnce({ data: makeInfo("verified") });
+    await act(async () => {
+      await a.result.current?.perform("verify", {});
+    });
+
+    expect(a.result.current?.info?.status).toBe("verified");
+    expect(b.result.current?.info?.status).toBe("verified");
+    await a.unmount();
+    await b.unmount();
   });
 });
