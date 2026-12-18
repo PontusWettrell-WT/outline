@@ -23,6 +23,7 @@ import Flex from "~/components/Flex";
 import { headerMetaStyles } from "~/components/HeaderMeta";
 import PlaceholderDocument from "~/components/PlaceholderDocument";
 import Time from "~/components/Time";
+import { VerificationBadge } from "~/components/Verification/VerificationBadge";
 import { withUIExtensions } from "~/editor/extensions";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useCurrentUser from "~/hooks/useCurrentUser";
@@ -256,6 +257,9 @@ function DocumentEditor(props: Props) {
           }}
           rtl={direction === "rtl"}
         />
+      ) : null}
+      {!shareId && !rest.template ? (
+        <VerificationBadge document={document as Document} />
       ) : null}
       {/* The editor core loads lazily and can suspend after the title and
           meta above have mounted. A nested boundary prevents that suspension
