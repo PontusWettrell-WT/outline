@@ -6,6 +6,7 @@ import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
 import { Collection, Document, DocumentVerification } from "@server/models";
 import { authorize } from "@server/policies";
+import { AuthenticationType } from "@server/types";
 import type { APIContext } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { presentVerification } from "../presenters/verification";
@@ -105,9 +106,10 @@ router.post(
   }
 );
 
+// Only a person may verify, never an API key, OAuth app or agent (ADR 0002).
 router.post(
   "verifications.verify",
-  auth(),
+  auth({ type: AuthenticationType.APP }),
   validate(T.VerificationsVerifySchema),
   transaction(),
   async (ctx: APIContext<T.VerificationsVerifyReq>) => {

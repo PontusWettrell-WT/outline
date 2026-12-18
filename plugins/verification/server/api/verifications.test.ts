@@ -8,6 +8,7 @@ import {
 } from "@server/models";
 import {
   buildAdmin,
+  buildApiKey,
   buildCollection,
   buildDocument,
   buildDocumentVerification,
@@ -218,6 +219,39 @@ describe("#verifications.verify", () => {
     });
 
     expect(res.status).toEqual(403);
+  });
+
+  it("returns 403 for the owner's API key and keeps the status", async () => {
+    const { team, collection } = await setup();
+    const owner = await buildUser({ teamId: team.id });
+    const document = await buildDocument({
+      teamId: team.id,
+      userId: owner.id,
+      collectionId: collection.id,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: document.id,
+      ownerUserId: owner.id,
+    });
+    const apiKey = await buildApiKey({ userId: owner.id });
+
+    const res = await server.post("/api/verifications.verify", {
+      headers: { authorization: `Bearer ${apiKey.value}` },
+      body: { documentId: document.id },
+    });
+
+    expect(res.status).toEqual(403);
+    const verification = await DocumentVerification.findOne({
+      where: { documentId: document.id },
+      rejectOnEmpty: true,
+    });
+    expect(verification.status).toEqual(VerificationStatus.Unverified);
+    expect(verification.verifiedAt).toBeNull();
+    const events = await Event.findAll({
+      where: { name: "documents.verify", documentId: document.id },
+    });
+    expect(events.length).toEqual(0);
   });
 });
 
