@@ -2,6 +2,7 @@ import { differenceInDays } from "date-fns";
 import { TrashIcon, ArchiveIcon } from "outline-icons";
 import { Trans, useTranslation } from "react-i18next";
 import styled from "styled-components";
+import useShare from "@shared/hooks/useShare";
 import type Document from "~/models/Document";
 import ErrorBoundary from "~/components/ErrorBoundary";
 import { DeprecationNotice } from "~/components/DeprecationNotice";
@@ -35,6 +36,7 @@ function Days(props: { dateTime: string }) {
 
 export default function Notices({ document }: Props) {
   const { t } = useTranslation();
+  const { isShare } = useShare();
 
   function permanentlyDeletedDescription() {
     if (!document.permanentlyDeletedAt) {
@@ -59,7 +61,8 @@ export default function Notices({ document }: Props) {
 
   return (
     <ErrorBoundary>
-      <OutdatedNotice document={document} />
+      {/* Verification is only shown to signed-in members, not on shares. */}
+      {isShare ? null : <OutdatedNotice document={document} />}
       {document.archivedAt && !document.deletedAt && (
         <DocumentNotice
           icon={<ArchiveIcon />}

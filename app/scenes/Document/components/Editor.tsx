@@ -259,7 +259,7 @@ function DocumentEditor(props: Props) {
         />
       ) : null}
       {!shareId && !rest.template ? (
-        <VerificationBadge document={document as Document} />
+        <VerificationBadge document={document} />
       ) : null}
       {/* The editor core loads lazily and can suspend after the title and
           meta above have mounted. A nested boundary prevents that suspension
