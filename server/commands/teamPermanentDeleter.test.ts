@@ -6,6 +6,8 @@ import {
   Collection,
   Team,
   Import,
+  DocumentVerification,
+  VerificationPeriod,
 } from "@server/models";
 import {
   buildAttachment,
@@ -13,11 +15,42 @@ import {
   buildTeam,
   buildDocument,
   buildImport,
+  buildDocumentVerification,
 } from "@server/test/factories";
 import { errToString } from "@shared/utils/error";
 import teamPermanentDeleter from "./teamPermanentDeleter";
 
 describe("teamPermanentDeleter", () => {
+  it("should destroy verification state and periods", async () => {
+    const team = await buildTeam({
+      deletedAt: subDays(new Date(), 90),
+    });
+    const user = await buildUser({ teamId: team.id });
+    const document = await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: document.id,
+    });
+    await VerificationPeriod.create({
+      teamId: team.id,
+      collectionId: null,
+      months: 3,
+    });
+
+    await teamPermanentDeleter(team);
+
+    expect(await Team.count({ where: { id: team.id } })).toEqual(0);
+    expect(
+      await VerificationPeriod.count({ where: { teamId: team.id } })
+    ).toEqual(0);
+    expect(
+      await DocumentVerification.count({ where: { teamId: team.id } })
+    ).toEqual(0);
+  });
+
   it("should destroy related data", async () => {
     const team = await buildTeam({
       deletedAt: subDays(new Date(), 90),

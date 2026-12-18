@@ -16,6 +16,7 @@ module.exports = {
             type: Sequelize.UUID,
             allowNull: false,
             references: { model: "teams" },
+            onDelete: "CASCADE",
           },
           documentId: {
             type: Sequelize.UUID,
@@ -102,6 +103,7 @@ module.exports = {
             type: Sequelize.UUID,
             allowNull: false,
             references: { model: "teams" },
+            onDelete: "CASCADE",
           },
           collectionId: {
             type: Sequelize.UUID,
