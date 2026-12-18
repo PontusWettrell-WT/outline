@@ -7,8 +7,8 @@ import { buildLightTheme } from "@shared/styles/theme";
 import {
   OutdatedReasonKind,
   VerificationStatus,
-} from "plugins/verification/shared/types";
-import type { VerificationInfo } from "plugins/verification/shared/types";
+} from "../../../plugins/verification/shared/types";
+import type { VerificationInfo } from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import { OutdatedNotice } from "./OutdatedNotice";
 import { useVerification } from "./useVerification";

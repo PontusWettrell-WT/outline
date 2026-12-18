@@ -1,4 +1,4 @@
-import { VerificationStatus } from "plugins/verification/shared/types";
+import { VerificationStatus } from "../../../plugins/verification/shared/types";
 import {
   NONE,
   SELF,

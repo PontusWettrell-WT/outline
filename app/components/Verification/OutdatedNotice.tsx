@@ -8,7 +8,7 @@ import { s } from "@shared/styles";
 import {
   OutdatedReasonKind,
   VerificationStatus,
-} from "plugins/verification/shared/types";
+} from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import Button from "~/components/Button";
 import { DeprecationNotice } from "~/components/DeprecationNotice";

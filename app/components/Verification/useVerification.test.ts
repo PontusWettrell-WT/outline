@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type {
   VerificationInfo,
   VerificationStatus,
-} from "plugins/verification/shared/types";
+} from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import { client } from "~/utils/ApiClient";
 import { clearVerificationCache, useVerification } from "./useVerification";

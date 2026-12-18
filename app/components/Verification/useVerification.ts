@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { VerificationInfo } from "plugins/verification/shared/types";
+import type { VerificationInfo } from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import { client } from "~/utils/ApiClient";
 

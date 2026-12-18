@@ -1,9 +1,9 @@
-import { VerificationStatus } from "plugins/verification/shared/types";
+import { VerificationStatus } from "../../../plugins/verification/shared/types";
 import type {
   VerificationInfo,
   VerificationOwnerRef,
   VerificationPersonRef,
-} from "plugins/verification/shared/types";
+} from "../../../plugins/verification/shared/types";
 import type { Option } from "~/components/InputSelect";
 
 /** Select value meaning "nobody"; Radix selects cannot use an empty string. */

@@ -7,8 +7,8 @@ import { s } from "@shared/styles";
 import {
   OutdatedReasonKind,
   VerificationStatus,
-} from "plugins/verification/shared/types";
-import type { VerificationInfo } from "plugins/verification/shared/types";
+} from "../../../plugins/verification/shared/types";
+import type { VerificationInfo } from "../../../plugins/verification/shared/types";
 import Button from "~/components/Button";
 import Flex from "~/components/Flex";
 import Input from "~/components/Input";

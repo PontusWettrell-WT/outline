@@ -3,7 +3,7 @@ import * as React from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
 import { s } from "@shared/styles";
-import { VerificationStatus } from "plugins/verification/shared/types";
+import { VerificationStatus } from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import {
   Popover,
