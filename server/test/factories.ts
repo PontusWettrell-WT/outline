@@ -44,6 +44,7 @@ import {
   Notification,
   SearchQuery,
   Pin,
+  DocumentVerification,
   Comment,
   Import,
   OAuthAuthorizationCode,
@@ -857,6 +858,24 @@ export async function buildPin(overrides: Partial<Pin> = {}): Promise<Pin> {
   }
 
   return Pin.create(overrides);
+}
+
+export async function buildDocumentVerification(
+  overrides: Partial<DocumentVerification> = {}
+): Promise<DocumentVerification> {
+  if (!overrides.teamId) {
+    const team = await buildTeam();
+    overrides.teamId = team.id;
+  }
+
+  if (!overrides.documentId) {
+    const document = await buildDocument({
+      teamId: overrides.teamId,
+    });
+    overrides.documentId = document.id;
+  }
+
+  return DocumentVerification.create(overrides);
 }
 
 export async function buildOAuthClient(overrides: Partial<OAuthClient> = {}) {
