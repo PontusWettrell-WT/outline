@@ -11,9 +11,12 @@ import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { presentVerification } from "../presenters/verification";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
+import { registerServiceRoutes } from "./service";
 import * as T from "./schema";
 
 const router = new Router();
+
+registerServiceRoutes(router);
 
 router.post(
   "verifications.info",

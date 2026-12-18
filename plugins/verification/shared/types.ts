@@ -57,3 +57,23 @@ export interface VerificationInfo {
   periodOverrideMonths: number | null;
   abilities: VerificationAbilities;
 }
+
+/** A person to notify about a document, as returned to the service API. */
+export interface VerificationServiceOwner {
+  name: string;
+  email: string;
+}
+
+/** A document and its verification state, as returned to outline-kms. */
+export interface VerificationServiceItem {
+  documentId: string;
+  title: string;
+  url: string;
+  collectionName: string;
+  status: VerificationStatus;
+  validUntil: string | null;
+  outdatedAt: string | null;
+  outdatedReason: VerificationInfo["outdatedReason"];
+  unownedAt: string | null;
+  owners: VerificationServiceOwner[];
+}

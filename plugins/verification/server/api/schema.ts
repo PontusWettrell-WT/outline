@@ -3,6 +3,7 @@ import { BaseSchema } from "@server/routes/api/schema";
 import {
   MaxVerificationPeriodMonths,
   MinVerificationPeriodMonths,
+  OutdatedReasonKind,
 } from "../../shared/types";
 
 export const VerificationsInfoSchema = BaseSchema.extend({
@@ -97,4 +98,67 @@ export const VerificationsSetPeriodSchema = BaseSchema.extend({
 
 export type VerificationsSetPeriodReq = z.infer<
   typeof VerificationsSetPeriodSchema
+>;
+
+export const VerificationsServiceExpiredSchema = BaseSchema.extend({
+  body: z.object({}),
+});
+
+export type VerificationsServiceExpiredReq = z.infer<
+  typeof VerificationsServiceExpiredSchema
+>;
+
+export const VerificationsServiceChangedSchema = BaseSchema.extend({
+  body: z.object({
+    /** Only include changes made at or after this time. */
+    since: z.iso.datetime({ offset: true }),
+
+    /** Which kind of change to list. */
+    kind: z.enum(["outdated", "unowned"]),
+  }),
+});
+
+export type VerificationsServiceChangedReq = z.infer<
+  typeof VerificationsServiceChangedSchema
+>;
+
+export const VerificationsServiceInfoSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to read the service item of. */
+    documentId: z.uuid(),
+  }),
+});
+
+export type VerificationsServiceInfoReq = z.infer<
+  typeof VerificationsServiceInfoSchema
+>;
+
+export const VerificationsServiceAdminsSchema = BaseSchema.extend({
+  body: z.object({}),
+});
+
+export type VerificationsServiceAdminsReq = z.infer<
+  typeof VerificationsServiceAdminsSchema
+>;
+
+export const VerificationsMarkOutdatedSchema = BaseSchema.extend({
+  body: z
+    .object({
+      /** The document to mark as Outdated. */
+      documentId: z.uuid(),
+
+      /** Why the document is Outdated, a service can only give these. */
+      reasonKind: z.enum([
+        OutdatedReasonKind.Expired,
+        OutdatedReasonKind.Drift,
+      ]),
+
+      /** An optional explanation. */
+      reasonText: z.string().trim().max(1000).optional(),
+    })
+    .strict(),
+});
+
+export type VerificationsMarkOutdatedReq = z.infer<
+  typeof VerificationsMarkOutdatedSchema
 >;

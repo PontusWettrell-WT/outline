@@ -1,0 +1,72 @@
+import { GroupUser, User } from "@server/models";
+import type { Document, DocumentVerification } from "@server/models";
+import env from "@server/env";
+import type {
+  VerificationServiceItem,
+  VerificationServiceOwner,
+} from "../../shared/types";
+import { VerificationRules } from "../VerificationRules";
+
+/**
+ * Presents a document and its verification state for outline-kms.
+ *
+ * @param verification the verification state of the document.
+ * @param document the document, with its collection loaded.
+ * @returns the service item, with the people to notify as owners.
+ */
+export async function presentServiceItem(
+  verification: DocumentVerification,
+  document: Document
+): Promise<VerificationServiceItem> {
+  const [validUntil, owners, collection] = await Promise.all([
+    VerificationRules.validUntil(verification, document),
+    findOwners(verification),
+    document.collection ?? document.$get("collection"),
+  ]);
+
+  return {
+    documentId: document.id,
+    title: document.title,
+    url: `${env.URL}${document.url}`,
+    collectionName: collection?.name ?? "",
+    status: verification.status,
+    validUntil: validUntil?.toISOString() ?? null,
+    outdatedAt: verification.outdatedAt?.toISOString() ?? null,
+    outdatedReason: verification.outdatedReasonKind
+      ? {
+          kind: verification.outdatedReasonKind,
+          text: verification.outdatedReasonText ?? null,
+          by: null,
+        }
+      : null,
+    unownedAt: verification.unownedAt?.toISOString() ?? null,
+    owners,
+  };
+}
+
+async function findOwners(
+  verification: DocumentVerification
+): Promise<VerificationServiceOwner[]> {
+  let userIds: string[] = [];
+
+  if (verification.ownerUserId) {
+    userIds = [verification.ownerUserId];
+  } else if (verification.ownerGroupId) {
+    const memberships = await GroupUser.findAll({
+      where: { groupId: verification.ownerGroupId },
+    });
+    userIds = memberships.map((m) => m.userId);
+  }
+  if (!userIds.length) {
+    return [];
+  }
+
+  // Suspended and deleted users are not notified.
+  const users = await User.findAll({
+    where: { id: userIds, suspendedAt: null },
+    order: [["name", "ASC"]],
+  });
+  return users.flatMap((u) =>
+    u.email ? [{ name: u.name, email: u.email }] : []
+  );
+}

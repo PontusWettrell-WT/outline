@@ -159,6 +159,39 @@ export class VerificationService {
   }
 
   /**
+   * Marks a document as Outdated on behalf of a service. This can only lower
+   * trust, a document that is already Outdated keeps its original reason.
+   *
+   * @param verification the locked verification state.
+   * @param document the document.
+   * @param reasonKind why the document is Outdated.
+   * @param reasonText an optional explanation.
+   * @param actor the actor information.
+   */
+  static async markOutdated(
+    verification: DocumentVerification,
+    document: Document,
+    reasonKind: OutdatedReasonKind.Expired | OutdatedReasonKind.Drift,
+    reasonText: string | undefined,
+    actor: VerificationActor
+  ): Promise<void> {
+    if (verification.status === VerificationStatus.Outdated) {
+      return;
+    }
+
+    verification.status = VerificationStatus.Outdated;
+    verification.outdatedAt = new Date();
+    verification.outdatedReasonKind = reasonKind;
+    verification.outdatedReasonText = reasonText || null;
+    verification.outdatedById = null;
+    await verification.save({ transaction: actor.transaction });
+
+    await this.emit("documents.outdate", verification, document, actor, {
+      reasonKind,
+    });
+  }
+
+  /**
    * Changes the owner and Backup Owner of a document. New owners must be able
    * to edit the document. Removing the owner makes the document Unowned.
    *

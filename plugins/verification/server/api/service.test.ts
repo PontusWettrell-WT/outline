@@ -1,0 +1,408 @@
+import { subMonths } from "date-fns";
+import { CollectionPermission } from "@shared/types";
+import { Event } from "@server/models";
+import type { DocumentVerification } from "@server/models";
+import {
+  buildAdmin,
+  buildCollection,
+  buildDocument,
+  buildDocumentVerification,
+  buildGroup,
+  buildGroupUser,
+  buildTeam,
+  buildUser,
+} from "@server/test/factories";
+import { getTestServer } from "@server/test/support";
+import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
+
+const server = getTestServer();
+
+async function setup() {
+  const team = await buildTeam();
+  const admin = await buildAdmin({ teamId: team.id });
+  const owner = await buildUser({ teamId: team.id });
+  const collection = await buildCollection({
+    teamId: team.id,
+    userId: owner.id,
+    permission: CollectionPermission.ReadWrite,
+  });
+  return { team, admin, owner, collection };
+}
+
+async function buildVerified(
+  ctx: Awaited<ReturnType<typeof setup>>,
+  monthsAgo: number,
+  overrides: Partial<DocumentVerification> = {}
+) {
+  const document = await buildDocument({
+    teamId: ctx.team.id,
+    userId: ctx.owner.id,
+    collectionId: ctx.collection.id,
+  });
+  const verification = await buildDocumentVerification({
+    teamId: ctx.team.id,
+    documentId: document.id,
+    status: VerificationStatus.Verified,
+    verifiedAt: subMonths(new Date(), monthsAgo),
+    ownerUserId: ctx.owner.id,
+    ...overrides,
+  });
+  return { document, verification };
+}
+
+describe("service routes", () => {
+  it.each([
+    ["serviceExpired", {}],
+    ["serviceChanged", { since: new Date().toISOString(), kind: "outdated" }],
+    ["serviceInfo", { documentId: "6b5c1e7a-0b6e-4c64-9d57-2a2b0d0c4d11" }],
+    ["serviceAdmins", {}],
+    [
+      "markOutdated",
+      {
+        documentId: "6b5c1e7a-0b6e-4c64-9d57-2a2b0d0c4d11",
+        reasonKind: "expired",
+      },
+    ],
+  ])("verifications.%s returns 403 for non-admins", async (route, body) => {
+    const { team } = await setup();
+    const member = await buildUser({ teamId: team.id });
+
+    const res = await server.post(`/api/verifications.${route}`, member, {
+      body,
+    });
+    expect(res.status).toEqual(403);
+  });
+});
+
+describe("#verifications.serviceExpired", () => {
+  it("lists expired documents and skips ineligible or current ones", async () => {
+    const ctx = await setup();
+    const expired = await buildVerified(ctx, 7, {
+      status: VerificationStatus.Unverified,
+    });
+    const current = await buildVerified(ctx, 5);
+    const archived = await buildVerified(ctx, 7);
+    await archived.document.update({ archivedAt: new Date() });
+    const trashed = await buildVerified(ctx, 7);
+    await trashed.document.destroy();
+    const personal = await buildCollection({
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      ownerId: ctx.owner.id,
+      permission: null,
+    });
+    const inPersonal = await buildDocument({
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      collectionId: personal.id,
+    });
+    await buildDocumentVerification({
+      teamId: ctx.team.id,
+      documentId: inPersonal.id,
+      status: VerificationStatus.Verified,
+      verifiedAt: subMonths(new Date(), 12),
+    });
+    const neverVerified = await buildDocument({
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      collectionId: ctx.collection.id,
+    });
+    await buildDocumentVerification({
+      teamId: ctx.team.id,
+      documentId: neverVerified.id,
+    });
+
+    const res = await server.post(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
+      {
+        body: {},
+      }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    const ids = body.data.map((i: { documentId: string }) => i.documentId);
+    expect(ids).toEqual([expired.document.id]);
+    expect(ids).not.toContain(current.document.id);
+    expect(body.data[0].owners).toEqual([
+      { name: ctx.owner.name, email: ctx.owner.email },
+    ]);
+    expect(body.data[0].collectionName).toEqual(ctx.collection.name);
+    expect(body.data[0].url).toContain(expired.document.path);
+
+    // Restoring the archived document brings it back.
+    await archived.document.update({ archivedAt: null });
+    const again = await server.post(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
+      {
+        body: {},
+      }
+    );
+    const againBody = await again.json();
+    expect(
+      againBody.data.map((i: { documentId: string }) => i.documentId)
+    ).toContain(archived.document.id);
+  });
+
+  it("honors the collection period and includes private collections", async () => {
+    const ctx = await setup();
+    const priv = await buildCollection({
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      permission: null,
+    });
+    const document = await buildDocument({
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      collectionId: priv.id,
+    });
+    await buildDocumentVerification({
+      teamId: ctx.team.id,
+      documentId: document.id,
+      status: VerificationStatus.Verified,
+      verifiedAt: subMonths(new Date(), 7),
+    });
+    const longer = await buildVerified(ctx, 7, { periodMonths: 12 });
+
+    const res = await server.post(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
+      {
+        body: {},
+      }
+    );
+    const body = await res.json();
+    const ids = body.data.map((i: { documentId: string }) => i.documentId);
+
+    expect(ids).toEqual([document.id]);
+    expect(ids).not.toContain(longer.document.id);
+  });
+
+  it("paginates", async () => {
+    const ctx = await setup();
+    await buildVerified(ctx, 8);
+    await buildVerified(ctx, 9);
+
+    const res = await server.post(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
+      {
+        body: { limit: 1, offset: 1 },
+      }
+    );
+    const body = await res.json();
+    expect(body.data).toHaveLength(1);
+    expect(body.pagination.total).toEqual(2);
+  });
+});
+
+describe("#verifications.markOutdated", () => {
+  it("marks a document outdated and emits documents.outdate", async () => {
+    const ctx = await setup();
+    const { document } = await buildVerified(ctx, 7);
+
+    const res = await server.post(
+      "/api/verifications.markOutdated",
+      ctx.admin,
+      {
+        body: { documentId: document.id, reasonKind: "expired" },
+      }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.status).toEqual(VerificationStatus.Outdated);
+    expect(body.data.outdatedReason.kind).toEqual(OutdatedReasonKind.Expired);
+    const event = await Event.findOne({
+      where: { name: "documents.outdate", documentId: document.id },
+    });
+    expect(event).toBeTruthy();
+  });
+
+  it("keeps the original reason when already outdated", async () => {
+    const ctx = await setup();
+    const { document, verification } = await buildVerified(ctx, 7, {
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Flag,
+      outdatedReasonText: "Wrong",
+    });
+
+    const res = await server.post(
+      "/api/verifications.markOutdated",
+      ctx.admin,
+      {
+        body: { documentId: document.id, reasonKind: "drift" },
+      }
+    );
+
+    expect(res.status).toEqual(200);
+    await verification.reload();
+    expect(verification.outdatedReasonKind).toEqual(OutdatedReasonKind.Flag);
+    expect(verification.outdatedReasonText).toEqual("Wrong");
+    expect(
+      await Event.count({
+        where: { name: "documents.outdate", documentId: document.id },
+      })
+    ).toEqual(0);
+  });
+
+  it("rejects fields that could raise trust", async () => {
+    const ctx = await setup();
+    const { document, verification } = await buildVerified(ctx, 7, {
+      status: VerificationStatus.Unverified,
+    });
+
+    const res = await server.post(
+      "/api/verifications.markOutdated",
+      ctx.admin,
+      {
+        body: {
+          documentId: document.id,
+          reasonKind: "expired",
+          status: "verified",
+        },
+      }
+    );
+
+    expect(res.status).toEqual(400);
+    await verification.reload();
+    expect(verification.status).toEqual(VerificationStatus.Unverified);
+  });
+
+  it("never yields verified from any state", async () => {
+    const ctx = await setup();
+    for (const status of Object.values(VerificationStatus)) {
+      const { document, verification } = await buildVerified(ctx, 1, {
+        status,
+      });
+      await server.post("/api/verifications.markOutdated", ctx.admin, {
+        body: { documentId: document.id, reasonKind: "drift" },
+      });
+      await verification.reload();
+      expect(verification.status).toEqual(VerificationStatus.Outdated);
+    }
+  });
+});
+
+describe("owners", () => {
+  it("lists only active members of a group owner", async () => {
+    const ctx = await setup();
+    const group = await buildGroup({ teamId: ctx.team.id });
+    const active = await buildUser({ teamId: ctx.team.id });
+    const suspended = await buildUser({
+      teamId: ctx.team.id,
+      suspendedAt: new Date(),
+    });
+    await buildGroupUser({
+      groupId: group.id,
+      userId: active.id,
+      teamId: ctx.team.id,
+    });
+    await buildGroupUser({
+      groupId: group.id,
+      userId: suspended.id,
+      teamId: ctx.team.id,
+    });
+    const { document } = await buildVerified(ctx, 1, {
+      ownerUserId: null,
+      ownerGroupId: group.id,
+    });
+
+    const res = await server.post("/api/verifications.serviceInfo", ctx.admin, {
+      body: { documentId: document.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.owners).toEqual([
+      { name: active.name, email: active.email },
+    ]);
+  });
+});
+
+describe("#verifications.serviceChanged", () => {
+  it("returns only documents made unowned since the given time", async () => {
+    const ctx = await setup();
+    const recent = await buildVerified(ctx, 1, {
+      ownerUserId: null,
+      status: VerificationStatus.Unverified,
+      unownedAt: new Date(),
+    });
+    await buildVerified(ctx, 1, {
+      ownerUserId: null,
+      status: VerificationStatus.Unverified,
+      unownedAt: subMonths(new Date(), 2),
+    });
+    await buildVerified(ctx, 1);
+
+    const res = await server.post(
+      "/api/verifications.serviceChanged",
+      ctx.admin,
+      {
+        body: {
+          since: subMonths(new Date(), 1).toISOString(),
+          kind: "unowned",
+        },
+      }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.map((i: { documentId: string }) => i.documentId)).toEqual([
+      recent.document.id,
+    ]);
+  });
+
+  it("returns documents made outdated since the given time", async () => {
+    const ctx = await setup();
+    const recent = await buildVerified(ctx, 1, {
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Flag,
+    });
+    await buildVerified(ctx, 1, {
+      status: VerificationStatus.Outdated,
+      outdatedAt: subMonths(new Date(), 2),
+      outdatedReasonKind: OutdatedReasonKind.Flag,
+    });
+
+    const res = await server.post(
+      "/api/verifications.serviceChanged",
+      ctx.admin,
+      {
+        body: {
+          since: subMonths(new Date(), 1).toISOString(),
+          kind: "outdated",
+        },
+      }
+    );
+    const body = await res.json();
+
+    expect(body.data.map((i: { documentId: string }) => i.documentId)).toEqual([
+      recent.document.id,
+    ]);
+  });
+});
+
+describe("#verifications.serviceAdmins", () => {
+  it("lists active admins of the team", async () => {
+    const ctx = await setup();
+    await buildAdmin({ teamId: ctx.team.id, suspendedAt: new Date() });
+
+    const res = await server.post(
+      "/api/verifications.serviceAdmins",
+      ctx.admin,
+      {
+        body: {},
+      }
+    );
+    const body = await res.json();
+
+    expect(body.data).toEqual([
+      { name: ctx.admin.name, email: ctx.admin.email },
+    ]);
+  });
+});
