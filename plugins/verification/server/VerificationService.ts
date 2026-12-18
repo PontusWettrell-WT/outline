@@ -511,7 +511,9 @@ export class VerificationService {
       transaction: actor.transaction,
     });
     if (!user || user.isSuspended) {
-      throw ValidationError("The user was not found");
+      throw ValidationError(
+        "The user must be an active member of this workspace"
+      );
     }
     return user;
   }
@@ -522,7 +524,7 @@ export class VerificationService {
       transaction: actor.transaction,
     });
     if (!group) {
-      throw ValidationError("The group was not found");
+      throw ValidationError("The group must belong to this workspace");
     }
     return group;
   }

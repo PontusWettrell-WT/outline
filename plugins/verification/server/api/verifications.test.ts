@@ -267,6 +267,55 @@ describe("#verifications.assign", () => {
     expect(res.status).toEqual(403);
   });
 
+  it("returns 403 for an admin who cannot read the private collection", async () => {
+    const team = await buildTeam();
+    const creator = await buildUser({ teamId: team.id });
+    const admin = await buildAdmin({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      userId: creator.id,
+      permission: null,
+    });
+    const document = await buildDocument({
+      teamId: team.id,
+      userId: creator.id,
+      collectionId: collection.id,
+    });
+
+    const assign = await server.post("/api/verifications.assign", admin, {
+      body: { documentId: document.id, ownerUserId: creator.id },
+    });
+    expect(assign.status).toEqual(403);
+
+    const setPeriod = await server.post("/api/verifications.setPeriod", admin, {
+      body: { documentId: document.id, months: 3 },
+    });
+    expect(setPeriod.status).toEqual(403);
+
+    const info = await server.post("/api/verifications.info", admin, {
+      body: { documentId: document.id },
+    });
+    expect(info.status).toEqual(403);
+
+    expect(
+      await DocumentVerification.findOne({
+        where: { documentId: document.id },
+      })
+    ).toBeNull();
+  });
+
+  it("returns 400 for an owner from another team", async () => {
+    const { team, document } = await setup();
+    const admin = await buildAdmin({ teamId: team.id });
+    const stranger = await buildUser();
+
+    const res = await server.post("/api/verifications.assign", admin, {
+      body: { documentId: document.id, ownerUserId: stranger.id },
+    });
+
+    expect(res.status).toEqual(400);
+  });
+
   it("returns 400 when the new owner cannot edit the document", async () => {
     const { team, document } = await setup();
     const admin = await buildAdmin({ teamId: team.id });

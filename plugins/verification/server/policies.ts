@@ -1,13 +1,11 @@
 import { Document, User } from "@server/models";
 import { allow, can } from "@server/policies/cancan";
-import { and, isTeamAdmin, or } from "@server/policies/utils";
 
+// Assigning owners and periods needs the same access as managing document
+// members: read access, and admin of the document, its collection or the
+// workspace. An admin who cannot read a private document cannot assign.
 allow(User, "verificationAssign", Document, (actor, document) =>
-  or(
-    //
-    can(actor, "manageUsers", document),
-    and(!document?.collection?.isPersonal, isTeamAdmin(actor, document))
-  )
+  can(actor, "manageUsers", document)
 );
 
 allow(User, "verificationFlag", Document, (actor, document) =>
