@@ -17,6 +17,7 @@ import { InputSelect } from "~/components/InputSelect";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
 import useStores from "~/hooks/useStores";
+import { client } from "~/utils/ApiClient";
 import {
   NONE,
   backupAssignBody,
@@ -24,6 +25,7 @@ import {
   ownerAssignBody,
 } from "./assignment";
 import { PeriodSelect } from "./PeriodSelect";
+import { inheritedPeriod } from "./period";
 import type { VerificationRoute } from "./useVerification";
 
 interface Props {
@@ -308,6 +310,38 @@ const AssignSection = observer(function AssignSection({
 });
 
 const PeriodSection = ({ info, run, busy }: AssignProps) => {
+  const { documents } = useStores();
+  const collectionId = documents.get(info.documentId)?.collectionId;
+  const overridden = info.periodOverrideMonths !== null;
+  const [fetched, setFetched] = React.useState<number>();
+
+  React.useEffect(() => {
+    if (!overridden) {
+      return;
+    }
+
+    let cancelled = false;
+    client
+      .post<{ data: { effective: number } }>("/verifications.periods", {
+        collectionId,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setFetched(res.data.effective);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [overridden, collectionId]);
+
+  const inherited = inheritedPeriod(
+    info.periodMonths,
+    info.periodOverrideMonths,
+    fetched
+  );
   const handleChange = React.useCallback(
     (months: number | null) => {
       void run("setPeriod", { months }, false);
@@ -319,7 +353,7 @@ const PeriodSection = ({ info, run, busy }: AssignProps) => {
     <Assign>
       <PeriodSelect
         value={info.periodOverrideMonths}
-        inheritedMonths={info.periodMonths}
+        inheritedMonths={inherited ?? info.periodMonths}
         onChange={handleChange}
         disabled={busy}
       />

@@ -47,3 +47,20 @@ export function periodFromValue(value: string): number | null {
 export function periodToValue(months: number | null): string {
   return months === null ? INHERIT : String(months);
 }
+
+/**
+ * Picks the period a document inherits, the one it would have without its own
+ * override.
+ *
+ * @param effectiveMonths the period in effect for the document.
+ * @param overrideMonths the document's own override, or null.
+ * @param fetchedInherited the inherited period fetched from the server, if loaded.
+ * @returns the inherited period, or undefined while it is still unknown.
+ */
+export function inheritedPeriod(
+  effectiveMonths: number,
+  overrideMonths: number | null,
+  fetchedInherited: number | undefined
+): number | undefined {
+  return overrideMonths === null ? effectiveMonths : fetchedInherited;
+}

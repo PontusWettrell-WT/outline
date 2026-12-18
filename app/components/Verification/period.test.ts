@@ -1,5 +1,6 @@
 import {
   INHERIT,
+  inheritedPeriod,
   buildPeriodOptions,
   periodFromValue,
   periodToValue,
@@ -25,5 +26,11 @@ describe("period", () => {
     expect(periodFromValue("abc")).toBeNull();
     expect(periodToValue(null)).toEqual(INHERIT);
     expect(periodToValue(3)).toEqual("3");
+  });
+
+  it("uses the effective period as inherited only without an override", () => {
+    expect(inheritedPeriod(6, null, undefined)).toEqual(6);
+    expect(inheritedPeriod(3, 3, 12)).toEqual(12);
+    expect(inheritedPeriod(3, 3, undefined)).toBeUndefined();
   });
 });
