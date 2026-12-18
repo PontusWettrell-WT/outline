@@ -1,8 +1,9 @@
 import type Router from "@koa/router";
+import type { Next } from "koa";
 import { Op, Sequelize } from "sequelize";
 import type { WhereOptions } from "sequelize";
 import { UserRole } from "@shared/types";
-import { NotFoundError } from "@server/errors";
+import { AuthorizationError, NotFoundError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
@@ -15,23 +16,40 @@ import {
 import pagination, {
   paginateQuery,
 } from "@server/routes/api/middlewares/pagination";
+import { AuthenticationType } from "@server/types";
 import type { APIContext } from "@server/types";
-import { VerificationStatus } from "../../shared/types";
+import {
+  DefaultVerificationPeriodMonths,
+  VerificationStatus,
+} from "../../shared/types";
 import { presentServiceItem } from "../presenters/serviceItem";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
 import * as T from "./schema";
 
+/** The routes outline-kms calls, an API key for them must allow only these. */
+const ServiceRoutes = [
+  "verifications.serviceExpired",
+  "verifications.serviceChanged",
+  "verifications.serviceInfo",
+  "verifications.serviceAdmins",
+  "verifications.markOutdated",
+];
+
+const ServiceScopes = ServiceRoutes.map((route) => `/api/${route}`);
+
 /**
  * Mounts the routes used by outline-kms on the verification router. They need
- * an admin, do not check access to single documents and only ever lower trust.
+ * an admin's API key scoped to these routes only, do not check access to
+ * single documents and only ever lower trust.
  *
  * @param router the router to add the routes to.
  */
 export function registerServiceRoutes(router: Router) {
   router.post(
     "verifications.serviceExpired",
-    auth({ role: UserRole.Admin }),
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
     pagination(),
     validate(T.VerificationsServiceExpiredSchema),
     async (ctx: APIContext<T.VerificationsServiceExpiredReq>) => {
@@ -47,7 +65,7 @@ export function registerServiceRoutes(router: Router) {
           (SELECT vp."months" FROM "verification_periods" vp
             WHERE vp."teamId" = "document_verification"."teamId"
             AND vp."collectionId" IS NULL),
-          6
+          ${DefaultVerificationPeriodMonths}
         )) <= NOW()
       `);
 
@@ -70,7 +88,8 @@ export function registerServiceRoutes(router: Router) {
 
   router.post(
     "verifications.serviceChanged",
-    auth({ role: UserRole.Admin }),
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
     pagination(),
     validate(T.VerificationsServiceChangedSchema),
     async (ctx: APIContext<T.VerificationsServiceChangedReq>) => {
@@ -104,7 +123,8 @@ export function registerServiceRoutes(router: Router) {
 
   router.post(
     "verifications.serviceInfo",
-    auth({ role: UserRole.Admin }),
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
     validate(T.VerificationsServiceInfoSchema),
     async (ctx: APIContext<T.VerificationsServiceInfoReq>) => {
       const { documentId } = ctx.input.body;
@@ -125,7 +145,8 @@ export function registerServiceRoutes(router: Router) {
 
   router.post(
     "verifications.serviceAdmins",
-    auth({ role: UserRole.Admin }),
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
     validate(T.VerificationsServiceAdminsSchema),
     async (ctx: APIContext<T.VerificationsServiceAdminsReq>) => {
       const { user } = ctx.state.auth;
@@ -149,7 +170,8 @@ export function registerServiceRoutes(router: Router) {
 
   router.post(
     "verifications.markOutdated",
-    auth({ role: UserRole.Admin }),
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
     validate(T.VerificationsMarkOutdatedSchema),
     transaction(),
     async (ctx: APIContext<T.VerificationsMarkOutdatedReq>) => {
@@ -179,6 +201,32 @@ export function registerServiceRoutes(router: Router) {
       ctx.body = { data: await presentServiceItem(verification, document) };
     }
   );
+}
+
+/**
+ * Rejects requests that are not made with an API key scoped to the service
+ * routes only. A session, an unscoped key or a key that can call any other
+ * route is refused, so a general admin credential cannot use these routes.
+ *
+ * @param ctx the API context.
+ * @param next the next middleware.
+ * @throws AuthorizationError if the credential is not a scoped service key.
+ */
+async function serviceKeyOnly(ctx: APIContext, next: Next) {
+  const { type, scope } = ctx.state.auth;
+  const scoped =
+    type === AuthenticationType.API &&
+    !!scope &&
+    scope.length > 0 &&
+    scope.every((entry) => ServiceScopes.includes(entry));
+
+  if (!scoped) {
+    throw AuthorizationError(
+      "An API key scoped to the verification service routes is required"
+    );
+  }
+
+  return next();
 }
 
 interface ServiceQuery {
