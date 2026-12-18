@@ -1,0 +1,118 @@
+import { Group, User } from "@server/models";
+import type { Document, DocumentVerification } from "@server/models";
+import { can } from "@server/policies";
+import type {
+  VerificationAbilities,
+  VerificationInfo,
+  VerificationOwnerRef,
+  VerificationPersonRef,
+} from "../../shared/types";
+import { VerificationRules } from "../VerificationRules";
+
+const NoAbilities: VerificationAbilities = {
+  verify: false,
+  flag: false,
+  assign: false,
+  claim: false,
+  setPeriod: false,
+};
+
+/**
+ * Presents the verification state of a document for a user, including the
+ * actions that user can take.
+ *
+ * @param verification the verification state of the document.
+ * @param document the document, loaded with the user's memberships.
+ * @param user the user viewing the document.
+ * @returns the verification info.
+ */
+export async function presentVerification(
+  verification: DocumentVerification,
+  document: Document,
+  user: User
+): Promise<VerificationInfo> {
+  const eligible = await VerificationRules.isEligible(document);
+  const [
+    ownerUser,
+    ownerGroup,
+    backupGroup,
+    verifiedBy,
+    outdatedBy,
+    periodMonths,
+    validUntil,
+  ] = await Promise.all([
+    findUserRef(verification.ownerUserId),
+    findGroupRef(verification.ownerGroupId),
+    findGroupRef(verification.backupGroupId),
+    findUserRef(verification.verifiedById),
+    findUserRef(verification.outdatedById),
+    VerificationRules.effectivePeriodMonths(verification, document),
+    VerificationRules.validUntil(verification, document),
+  ]);
+
+  let owner: VerificationOwnerRef | null = null;
+  if (ownerUser) {
+    owner = { type: "user", ...ownerUser };
+  } else if (ownerGroup) {
+    owner = { type: "group", ...ownerGroup };
+  }
+
+  return {
+    documentId: document.id,
+    eligible,
+    status: verification.status,
+    owner,
+    backupOwner: backupGroup,
+    verifiedAt: verification.verifiedAt?.toISOString() ?? null,
+    verifiedBy,
+    validUntil: validUntil?.toISOString() ?? null,
+    outdatedAt: verification.outdatedAt?.toISOString() ?? null,
+    outdatedReason: verification.outdatedReasonKind
+      ? {
+          kind: verification.outdatedReasonKind,
+          text: verification.outdatedReasonText ?? null,
+          by: outdatedBy,
+        }
+      : null,
+    periodMonths,
+    periodOverrideMonths: verification.periodMonths ?? null,
+    abilities: eligible
+      ? await presentAbilities(verification, document, user)
+      : NoAbilities,
+  };
+}
+
+async function presentAbilities(
+  verification: DocumentVerification,
+  document: Document,
+  user: User
+): Promise<VerificationAbilities> {
+  const assign = !!can(user, "verificationAssign", document);
+  return {
+    verify: await VerificationRules.canVerify(user, verification),
+    flag: !!can(user, "verificationFlag", document),
+    assign,
+    claim: !verification.isOwned && !!can(user, "verificationClaim", document),
+    setPeriod: assign,
+  };
+}
+
+async function findUserRef(
+  id: string | null | undefined
+): Promise<VerificationPersonRef | null> {
+  if (!id) {
+    return null;
+  }
+  const user = await User.findByPk(id, { paranoid: false });
+  return user ? { id: user.id, name: user.name } : null;
+}
+
+async function findGroupRef(
+  id: string | null | undefined
+): Promise<VerificationPersonRef | null> {
+  if (!id) {
+    return null;
+  }
+  const group = await Group.findByPk(id, { paranoid: false });
+  return group ? { id: group.id, name: group.name } : null;
+}

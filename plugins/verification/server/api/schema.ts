@@ -1,0 +1,100 @@
+import { z } from "zod";
+import { BaseSchema } from "@server/routes/api/schema";
+import {
+  MaxVerificationPeriodMonths,
+  MinVerificationPeriodMonths,
+} from "../../shared/types";
+
+export const VerificationsInfoSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to read the verification state of. */
+    documentId: z.uuid(),
+  }),
+});
+
+export type VerificationsInfoReq = z.infer<typeof VerificationsInfoSchema>;
+
+export const VerificationsAssignSchema = BaseSchema.extend({
+  body: z
+    .object({
+      /** The document to assign owners on. */
+      documentId: z.uuid(),
+
+      /** The user to make the owner, null removes a user owner. */
+      ownerUserId: z.uuid().nullish(),
+
+      /** The group to make the owner, null removes a group owner. */
+      ownerGroupId: z.uuid().nullish(),
+
+      /** The group to make the Backup Owner, null removes it. */
+      backupGroupId: z.uuid().nullish(),
+    })
+    .refine((body) => !(body.ownerUserId && body.ownerGroupId), {
+      error: "A document can have either a user or a group as owner, not both",
+    }),
+});
+
+export type VerificationsAssignReq = z.infer<typeof VerificationsAssignSchema>;
+
+export const VerificationsClaimSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to claim. */
+    documentId: z.uuid(),
+
+    /** A group the actor belongs to, to claim the document for. */
+    groupId: z.uuid().optional(),
+  }),
+});
+
+export type VerificationsClaimReq = z.infer<typeof VerificationsClaimSchema>;
+
+export const VerificationsVerifySchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to verify. */
+    documentId: z.uuid(),
+  }),
+});
+
+export type VerificationsVerifyReq = z.infer<typeof VerificationsVerifySchema>;
+
+export const VerificationsFlagSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to flag as outdated. */
+    documentId: z.uuid(),
+
+    /** Why the document is believed to be wrong. */
+    reason: z
+      .string()
+      .trim()
+      .min(1, { error: "A reason is required" })
+      .max(1000, { error: "The reason must be 1000 characters or less" }),
+  }),
+});
+
+export type VerificationsFlagReq = z.infer<typeof VerificationsFlagSchema>;
+
+export const VerificationsSetPeriodSchema = BaseSchema.extend({
+  body: z
+    .object({
+      /** The document to set the period override on. */
+      documentId: z.uuid().optional(),
+
+      /** The collection to set the period override on. */
+      collectionId: z.uuid().optional(),
+
+      /** The period in whole months, null removes the override. */
+      months: z
+        .number()
+        .int()
+        .min(MinVerificationPeriodMonths)
+        .max(MaxVerificationPeriodMonths)
+        .nullable(),
+    })
+    .refine((body) => !(body.documentId && body.collectionId), {
+      error: "Give either a documentId or a collectionId, not both",
+    }),
+});
+
+export type VerificationsSetPeriodReq = z.infer<
+  typeof VerificationsSetPeriodSchema
+>;
