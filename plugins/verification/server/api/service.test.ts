@@ -406,3 +406,37 @@ describe("#verifications.serviceAdmins", () => {
     ]);
   });
 });
+
+describe("outdatedReason.by", () => {
+  it("names the flagger for a flag and is null for an expired reason", async () => {
+    const ctx = await setup();
+    const flagged = await buildVerified(ctx, 1, {
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Flag,
+      outdatedReasonText: "Wrong",
+      outdatedById: ctx.owner.id,
+    });
+    const expired = await buildVerified(ctx, 7);
+    await server.post("/api/verifications.markOutdated", ctx.admin, {
+      body: { documentId: expired.document.id, reasonKind: "expired" },
+    });
+
+    const flaggedRes = await server.post(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
+      { body: { documentId: flagged.document.id } }
+    );
+    const expiredRes = await server.post(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
+      { body: { documentId: expired.document.id } }
+    );
+
+    expect((await flaggedRes.json()).data.outdatedReason.by).toEqual({
+      id: ctx.owner.id,
+      name: ctx.owner.name,
+    });
+    expect((await expiredRes.json()).data.outdatedReason.by).toBeNull();
+  });
+});

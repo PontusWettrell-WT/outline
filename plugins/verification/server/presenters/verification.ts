@@ -97,7 +97,13 @@ async function presentAbilities(
   };
 }
 
-async function findUserRef(
+/**
+ * Finds a reference to a user, including deleted users.
+ *
+ * @param id the user id, if any.
+ * @returns the user reference, or null when there is no such user.
+ */
+export async function findUserRef(
   id: string | null | undefined
 ): Promise<VerificationPersonRef | null> {
   if (!id) {

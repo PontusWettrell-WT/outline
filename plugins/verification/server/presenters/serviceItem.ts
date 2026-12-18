@@ -5,6 +5,7 @@ import type {
   VerificationServiceItem,
   VerificationServiceOwner,
 } from "../../shared/types";
+import { findUserRef } from "./verification";
 import { VerificationRules } from "../VerificationRules";
 
 /**
@@ -18,10 +19,11 @@ export async function presentServiceItem(
   verification: DocumentVerification,
   document: Document
 ): Promise<VerificationServiceItem> {
-  const [validUntil, owners, collection] = await Promise.all([
+  const [validUntil, owners, collection, outdatedBy] = await Promise.all([
     VerificationRules.validUntil(verification, document),
     findOwners(verification),
     document.collection ?? document.$get("collection"),
+    findUserRef(verification.outdatedById),
   ]);
 
   return {
@@ -36,7 +38,7 @@ export async function presentServiceItem(
       ? {
           kind: verification.outdatedReasonKind,
           text: verification.outdatedReasonText ?? null,
-          by: null,
+          by: outdatedBy,
         }
       : null,
     unownedAt: verification.unownedAt?.toISOString() ?? null,
