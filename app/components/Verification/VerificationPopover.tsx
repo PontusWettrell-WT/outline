@@ -17,10 +17,13 @@ import { InputSelect } from "~/components/InputSelect";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
 import useStores from "~/hooks/useStores";
+import {
+  NONE,
+  backupAssignBody,
+  buildBackupOptions,
+  ownerAssignBody,
+} from "./assignment";
 import type { VerificationRoute } from "./useVerification";
-
-/** Select value meaning "nobody"; Radix selects cannot use an empty string. */
-const NONE = "__none__";
 
 interface Props {
   /** The verification info to display. */
@@ -260,41 +263,20 @@ const AssignSection = observer(function AssignSection({
   );
 
   const backupOptions = React.useMemo<Option[]>(
-    () =>
-      groups.orderedData.map((group): Option => ({
-        type: "item",
-        label: group.name,
-        value: group.id,
-      })),
-    [groups.orderedData]
+    () => buildBackupOptions(groups.orderedData, t("No Backup Owner")),
+    [t, groups.orderedData]
   );
 
   const handleOwnerChange = React.useCallback(
     (value: string) => {
-      if (value === NONE) {
-        void run("assign", { ownerUserId: null, ownerGroupId: null }, false);
-        return;
-      }
-
-      const [kind, id] = value.split(":");
-      void run(
-        "assign",
-        kind === "group"
-          ? { ownerGroupId: id, ownerUserId: null }
-          : { ownerUserId: id, ownerGroupId: null },
-        false
-      );
+      void run("assign", ownerAssignBody(value), false);
     },
     [run]
   );
 
   const handleBackupChange = React.useCallback(
     (value: string) => {
-      void run(
-        "assign",
-        { backupGroupId: value === NONE ? null : value },
-        false
-      );
+      void run("assign", backupAssignBody(value), false);
     },
     [run]
   );
