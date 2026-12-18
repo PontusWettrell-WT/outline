@@ -452,6 +452,38 @@ export class VerificationService {
     };
   }
 
+  /**
+   * Records a verification event for a document, so that webhooks and other
+   * processors receive it.
+   *
+   * @param name the event name.
+   * @param verification the verification state after the change.
+   * @param document the document the event is about.
+   * @param actor the actor information, including the transaction.
+   * @param data extra event data, such as the Outdated reason kind.
+   */
+  static async emit(
+    name: VerificationEventName,
+    verification: DocumentVerification,
+    document: Pick<Document, "id" | "collectionId">,
+    actor: VerificationActor,
+    data: { reasonKind?: OutdatedReasonKind } = {}
+  ) {
+    await Event.create(
+      {
+        name,
+        actorId: actor.actorId,
+        teamId: actor.teamId,
+        ip: actor.ip ?? null,
+        authType: actor.authType ?? null,
+        documentId: document.id,
+        collectionId: document.collectionId,
+        data: { status: verification.status, ...data },
+      },
+      { transaction: actor.transaction }
+    );
+  }
+
   private static async lockRow(
     table: "documents" | "collections" | "teams",
     id: string,
@@ -493,27 +525,5 @@ export class VerificationService {
       throw ValidationError("The group was not found");
     }
     return group;
-  }
-
-  private static async emit(
-    name: VerificationEventName,
-    verification: DocumentVerification,
-    document: Pick<Document, "id" | "collectionId">,
-    actor: VerificationActor,
-    data: { reasonKind?: OutdatedReasonKind } = {}
-  ) {
-    await Event.create(
-      {
-        name,
-        actorId: actor.actorId,
-        teamId: actor.teamId,
-        ip: actor.ip ?? null,
-        authType: actor.authType ?? null,
-        documentId: document.id,
-        collectionId: document.collectionId,
-        data: { status: verification.status, ...data },
-      },
-      { transaction: actor.transaction }
-    );
   }
 }

@@ -1,5 +1,5 @@
 import type { Transaction } from "sequelize";
-import { Document, DocumentVerification, Event } from "@server/models";
+import { Document, DocumentVerification } from "@server/models";
 import BaseProcessor from "@server/queues/processors/BaseProcessor";
 import { sequelize } from "@server/storage/database";
 import type {
@@ -20,6 +20,7 @@ export class VerificationProcessor extends BaseProcessor {
   static applicableEvents: TEvent["name"][] = [
     "documents.update",
     "documents.title_change",
+    "documents.restore",
     "users.suspend",
     "users.delete",
     "groups.delete",
@@ -34,6 +35,7 @@ export class VerificationProcessor extends BaseProcessor {
     switch (event.name) {
       case "documents.update":
       case "documents.title_change":
+      case "documents.restore":
         return this.handleDocumentChange(event);
       case "users.suspend":
       case "users.delete":
@@ -47,7 +49,8 @@ export class VerificationProcessor extends BaseProcessor {
   private async handleDocumentChange(event: DocumentEvent) {
     if (
       event.name !== "documents.update" &&
-      event.name !== "documents.title_change"
+      event.name !== "documents.title_change" &&
+      event.name !== "documents.restore"
     ) {
       return;
     }
@@ -80,11 +83,11 @@ export class VerificationProcessor extends BaseProcessor {
 
       verification.status = VerificationStatus.Unverified;
       await verification.save({ transaction });
-      await this.emit(
+      await VerificationService.emit(
         "documents.unverify",
         verification,
-        this.actorFor(event, transaction),
-        stored
+        stored,
+        this.actorFor(event, transaction)
       );
     });
   }
@@ -171,7 +174,12 @@ export class VerificationProcessor extends BaseProcessor {
       transaction: actor.transaction,
       rejectOnEmpty: true,
     });
-    await this.emit("documents.owner_change", row, actor, document);
+    await VerificationService.emit(
+      "documents.owner_change",
+      row,
+      document,
+      actor
+    );
   }
 
   private actorFor(
@@ -182,27 +190,8 @@ export class VerificationProcessor extends BaseProcessor {
       actorId: event.actorId ?? null,
       teamId: event.teamId,
       ip: event.ip ?? null,
+      authType: event.authType ?? null,
       transaction,
     };
-  }
-
-  private async emit(
-    name: "documents.unverify" | "documents.owner_change",
-    verification: DocumentVerification,
-    actor: VerificationActor,
-    document: Pick<Document, "id" | "collectionId">
-  ) {
-    await Event.create(
-      {
-        name,
-        actorId: actor.actorId,
-        teamId: actor.teamId,
-        ip: actor.ip ?? null,
-        documentId: document.id,
-        collectionId: document.collectionId,
-        data: { status: verification.status },
-      },
-      { transaction: actor.transaction }
-    );
   }
 }

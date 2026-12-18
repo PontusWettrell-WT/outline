@@ -1,4 +1,10 @@
-import { Document, DocumentVerification, Event } from "@server/models";
+import { AuthenticationType } from "@shared/types";
+import {
+  Document,
+  DocumentVerification,
+  Event,
+  Revision,
+} from "@server/models";
 import {
   buildDocument,
   buildDocumentVerification,
@@ -34,7 +40,7 @@ async function setupVerified() {
 }
 
 function documentEvent(
-  name: "documents.update" | "documents.title_change",
+  name: "documents.update" | "documents.title_change" | "documents.restore",
   document: Document,
   actorId: string
 ): DocumentEvent {
@@ -139,6 +145,53 @@ describe("VerificationProcessor", () => {
 
     expect((await reload(verification.id)).status).toEqual(
       VerificationStatus.Unverified
+    );
+  });
+
+  it("unverifies when an older revision is restored", async () => {
+    const { user, document, verification } = await setupVerified();
+    const revision = await Revision.buildFromDocument(document).save();
+    await document.update({
+      content: {
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "newer" }] },
+        ],
+      },
+    });
+    const stored = await Document.findByPk(document.id, {
+      rejectOnEmpty: true,
+    });
+    await verification.update({
+      verifiedHash: VerificationRules.contentHash(stored),
+    });
+
+    await stored.restoreFromRevision(revision);
+    await stored.save();
+    await processor.perform({
+      ...documentEvent("documents.restore", stored, user.id),
+      authType: AuthenticationType.APP,
+    });
+
+    expect((await reload(verification.id)).status).toEqual(
+      VerificationStatus.Unverified
+    );
+    const event = await Event.findOne({
+      where: { name: "documents.unverify", documentId: document.id },
+      rejectOnEmpty: true,
+    });
+    expect(event.authType).toEqual(AuthenticationType.APP);
+  });
+
+  it("stays verified when a document is restored from the trash", async () => {
+    const { user, document, verification } = await setupVerified();
+
+    await processor.perform(
+      documentEvent("documents.restore", document, user.id)
+    );
+
+    expect((await reload(verification.id)).status).toEqual(
+      VerificationStatus.Verified
     );
   });
 
