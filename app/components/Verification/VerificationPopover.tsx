@@ -19,6 +19,9 @@ import Time from "~/components/Time";
 import useStores from "~/hooks/useStores";
 import type { VerificationRoute } from "./useVerification";
 
+/** Select value meaning "nobody"; Radix selects cannot use an empty string. */
+const NONE = "__none__";
+
 interface Props {
   /** The verification info to display. */
   info: VerificationInfo;
@@ -238,6 +241,8 @@ const AssignSection = observer(function AssignSection({
 
   const ownerOptions = React.useMemo<Option[]>(
     () => [
+      { type: "item", label: t("No owner"), value: NONE },
+      { type: "separator" },
       { type: "heading", label: t("People") },
       ...users.activeOrInvited.map((user): Option => ({
         type: "item",
@@ -266,6 +271,11 @@ const AssignSection = observer(function AssignSection({
 
   const handleOwnerChange = React.useCallback(
     (value: string) => {
+      if (value === NONE) {
+        void run("assign", { ownerUserId: null, ownerGroupId: null }, false);
+        return;
+      }
+
       const [kind, id] = value.split(":");
       void run(
         "assign",
@@ -280,12 +290,16 @@ const AssignSection = observer(function AssignSection({
 
   const handleBackupChange = React.useCallback(
     (value: string) => {
-      void run("assign", { backupGroupId: value }, false);
+      void run(
+        "assign",
+        { backupGroupId: value === NONE ? null : value },
+        false
+      );
     },
     [run]
   );
 
-  const ownerValue = info.owner ? `${info.owner.type}:${info.owner.id}` : null;
+  const ownerValue = info.owner ? `${info.owner.type}:${info.owner.id}` : NONE;
 
   return (
     <Assign>
@@ -299,8 +313,7 @@ const AssignSection = observer(function AssignSection({
       <InputSelect
         label={t("Backup Owner")}
         options={backupOptions}
-        value={undefined}
-        displayValue={() => info.backupOwner?.name ?? t("Select a group")}
+        value={info.backupOwner?.id ?? NONE}
         onChange={handleBackupChange}
         disabled={busy}
       />
