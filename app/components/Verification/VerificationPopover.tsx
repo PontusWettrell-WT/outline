@@ -16,13 +16,20 @@ import type { Option } from "~/components/InputSelect";
 import { InputSelect } from "~/components/InputSelect";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
+import useCurrentUser from "~/hooks/useCurrentUser";
 import useStores from "~/hooks/useStores";
 import { client } from "~/utils/ApiClient";
+import type { Named } from "./assignment";
 import {
-  NONE,
+  SELF,
   backupAssignBody,
   buildBackupOptions,
+  buildClaimOptions,
+  buildOwnerOptions,
+  claimBody,
+  NONE,
   ownerAssignBody,
+  showsValidUntil,
 } from "./assignment";
 import { PeriodSelect } from "./PeriodSelect";
 import { inheritedPeriod } from "./period";
@@ -57,6 +64,7 @@ export const VerificationPopover = observer(function VerificationPopover({
   const [flagging, setFlagging] = React.useState(false);
   const [reason, setReason] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [claimFor, setClaimFor] = React.useState(SELF);
 
   const run = React.useCallback(
     async (
@@ -80,7 +88,10 @@ export const VerificationPopover = observer(function VerificationPopover({
   );
 
   const handleVerify = React.useCallback(() => run("verify", {}), [run]);
-  const handleClaim = React.useCallback(() => run("claim", {}), [run]);
+  const handleClaim = React.useCallback(
+    () => run("claim", claimBody(claimFor)),
+    [run, claimFor]
+  );
   const handleStartFlag = React.useCallback(() => setFlagging(true), []);
   const handleCancelFlag = React.useCallback(() => {
     setFlagging(false);
@@ -106,7 +117,7 @@ export const VerificationPopover = observer(function VerificationPopover({
     <Flex column gap={12} role="group" aria-label={t("Verification details")}>
       <Details>
         <StatusText info={info} />
-        {info.validUntil && info.status === VerificationStatus.Verified ? (
+        {info.validUntil && showsValidUntil(info) ? (
           <Text as="p" type="secondary" size="small">
             {t("Valid until")} <Time dateTime={info.validUntil} />
           </Text>
@@ -122,6 +133,10 @@ export const VerificationPopover = observer(function VerificationPopover({
           </Text>
         ) : null}
       </Details>
+
+      {abilities.claim && !flagging ? (
+        <ClaimFor value={claimFor} onChange={setClaimFor} busy={busy} />
+      ) : null}
 
       {flagging ? (
         <form onSubmit={handleSubmitFlag} aria-label={t("Flag as outdated")}>
@@ -225,6 +240,64 @@ const StatusText = ({ info }: { info: VerificationInfo }) => {
   );
 };
 
+interface ClaimForProps {
+  value: string;
+  onChange: (value: string) => void;
+  busy: boolean;
+}
+
+/** Lets the viewer claim for a group they belong to instead of themselves. */
+const ClaimFor = observer(function ClaimFor({
+  value,
+  onChange,
+  busy,
+}: ClaimForProps) {
+  const { t } = useTranslation();
+  const { groups } = useStores();
+  const user = useCurrentUser({ rejectOnEmpty: false });
+  const userId = user?.id;
+  const [memberOf, setMemberOf] = React.useState<Named[]>([]);
+
+  React.useEffect(() => {
+    if (!userId) {
+      return;
+    }
+
+    let cancelled = false;
+    groups
+      .fetchAll({ userId })
+      .then((results) => {
+        if (!cancelled) {
+          setMemberOf(results.map(({ id, name }) => ({ id, name })));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [groups, userId]);
+
+  const options = React.useMemo(
+    () => buildClaimOptions(memberOf, t("Myself")),
+    [memberOf, t]
+  );
+
+  if (!memberOf.length) {
+    return null;
+  }
+
+  return (
+    <InputSelect
+      label={t("Claim for")}
+      options={options}
+      value={value}
+      onChange={onChange}
+      disabled={busy}
+    />
+  );
+});
+
 interface AssignProps {
   info: VerificationInfo;
   run: (
@@ -243,34 +316,30 @@ const AssignSection = observer(function AssignSection({
   const { t } = useTranslation();
   const { users, groups } = useStores();
 
+  // Load every user and group so that any of them can be picked.
   React.useEffect(() => {
-    void users.fetchPage({ limit: 100 });
-    void groups.fetchPage({ limit: 100 });
+    void users.fetchAllIfNeeded().catch(() => undefined);
+    void groups.fetchAllIfNeeded().catch(() => undefined);
   }, [users, groups]);
 
   const ownerOptions = React.useMemo<Option[]>(
-    () => [
-      { type: "item", label: t("No owner"), value: NONE },
-      { type: "separator" },
-      { type: "heading", label: t("People") },
-      ...users.activeOrInvited.map((user): Option => ({
-        type: "item",
-        label: user.name,
-        value: `user:${user.id}`,
-      })),
-      { type: "heading", label: t("Groups") },
-      ...groups.orderedData.map((group): Option => ({
-        type: "item",
-        label: group.name,
-        value: `group:${group.id}`,
-      })),
-    ],
-    [t, users.activeOrInvited, groups.orderedData]
+    () =>
+      buildOwnerOptions(users.activeOrInvited, groups.orderedData, info.owner, {
+        none: t("No owner"),
+        people: t("People"),
+        groups: t("Groups"),
+      }),
+    [t, users.activeOrInvited, groups.orderedData, info.owner]
   );
 
   const backupOptions = React.useMemo<Option[]>(
-    () => buildBackupOptions(groups.orderedData, t("No Backup Owner")),
-    [t, groups.orderedData]
+    () =>
+      buildBackupOptions(
+        groups.orderedData,
+        t("No Backup Owner"),
+        info.backupOwner
+      ),
+    [t, groups.orderedData, info.backupOwner]
   );
 
   const handleOwnerChange = React.useCallback(
