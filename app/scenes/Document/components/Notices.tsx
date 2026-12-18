@@ -7,6 +7,7 @@ import ErrorBoundary from "~/components/ErrorBoundary";
 import { DeprecationNotice } from "~/components/DeprecationNotice";
 import { DeprecatedReason } from "~/components/DeprecatedReason";
 import Time from "~/components/Time";
+import { OutdatedNotice } from "~/components/Verification/OutdatedNotice";
 
 /**
  * A notice shown above the document title, for example when the document is
@@ -58,6 +59,7 @@ export default function Notices({ document }: Props) {
 
   return (
     <ErrorBoundary>
+      <OutdatedNotice document={document} />
       {document.archivedAt && !document.deletedAt && (
         <DocumentNotice
           icon={<ArchiveIcon />}
