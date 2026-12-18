@@ -22,6 +22,10 @@ import type {
   RevisionEvent,
   UserEvent,
 } from "@server/types";
+import {
+  OutdatedReasonKind,
+  VerificationStatus,
+} from "plugins/verification/shared/types";
 import DeliverWebhookTask, {
   isExpectedNetworkError,
 } from "./DeliverWebhookTask";
@@ -49,6 +53,48 @@ const captureWebhook = (
 };
 
 describe("DeliverWebhookTask", () => {
+  it("delivers documents.flag to a subscription for documents.flag", async () => {
+    const user = await buildUser();
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const document = await buildDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      collectionId: collection.id,
+    });
+    const subscription = await buildWebhookSubscription({
+      teamId: user.teamId,
+      createdById: user.id,
+      url: "http://example.com",
+      events: ["documents.flag"],
+    });
+    const captured = captureWebhook("http://example.com");
+    const event: DocumentEvent = {
+      name: "documents.flag",
+      documentId: document.id,
+      collectionId: collection.id,
+      teamId: user.teamId,
+      actorId: user.id,
+      ip,
+      data: {
+        status: VerificationStatus.Outdated,
+        reasonKind: OutdatedReasonKind.Flag,
+      },
+    };
+
+    await new DeliverWebhookTask().perform({
+      subscriptionId: subscription.id,
+      event,
+    });
+
+    expect(captured.length).toBe(1);
+    const payload = JSON.parse(captured[0].body);
+    expect(payload.event).toBe("documents.flag");
+    expect(payload.payload.model.id).toBe(document.id);
+  });
+
   it("should not deliver events in a personal collection", async () => {
     const owner = await buildUser();
     const subscription = await buildWebhookSubscription({

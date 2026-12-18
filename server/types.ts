@@ -14,6 +14,10 @@ import type {
   ProsemirrorData,
   UnfurlResponse,
 } from "@shared/types";
+import type {
+  OutdatedReasonKind,
+  VerificationStatus,
+} from "plugins/verification/shared/types";
 import type { BaseSchema } from "@server/routes/api/schema";
 import type { AccountProvisionerResult } from "./commands/accountProvisioner";
 import type { OAuthIntent, OAuthState } from "./utils/oauthState";
@@ -262,6 +266,20 @@ export type DocumentEvent = BaseEvent<Document> &
         documentId: string;
         collectionId: string;
         createdAt: string;
+      }
+    | {
+        name:
+          | "documents.verify"
+          | "documents.unverify"
+          | "documents.outdate"
+          | "documents.flag"
+          | "documents.owner_change";
+        documentId: string;
+        collectionId: string;
+        data: {
+          status: VerificationStatus;
+          reasonKind?: OutdatedReasonKind;
+        };
       }
     | DocumentMovedEvent
     | AccessRequestEvent

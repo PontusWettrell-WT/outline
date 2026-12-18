@@ -208,6 +208,11 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
       case "documents.move":
       case "documents.update":
       case "documents.title_change":
+      case "documents.verify":
+      case "documents.unverify":
+      case "documents.outdate":
+      case "documents.flag":
+      case "documents.owner_change":
         await this.handleDocumentEvent(subscription, event);
         return;
       case "documents.add_user":
