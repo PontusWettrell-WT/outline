@@ -160,7 +160,8 @@ export class VerificationService {
 
   /**
    * Marks a document as Outdated on behalf of a service. This can only lower
-   * trust, a document that is already Outdated keeps its original reason.
+   * trust, a document that is already Outdated keeps its original reason. An
+   * expired reason is ignored unless the verification has in fact expired.
    *
    * @param verification the locked verification state.
    * @param document the document.
@@ -177,6 +178,18 @@ export class VerificationService {
   ): Promise<void> {
     if (verification.status === VerificationStatus.Outdated) {
       return;
+    }
+
+    // Check expiry again under the lock, the document may have been verified
+    // since the service listed it, and a never verified document cannot expire.
+    if (reasonKind === OutdatedReasonKind.Expired) {
+      const validUntil = await VerificationRules.validUntil(
+        verification,
+        document
+      );
+      if (!validUntil || validUntil > new Date()) {
+        return;
+      }
     }
 
     verification.status = VerificationStatus.Outdated;

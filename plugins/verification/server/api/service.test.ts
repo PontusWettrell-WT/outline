@@ -148,14 +148,22 @@ describe("service routes", () => {
     expect(expired.status).toEqual(200);
     expect(expiredBody.data).toEqual([]);
 
-    const info = await servicePost("/api/verifications.serviceInfo", ctx.admin, {
-      body: { documentId: document.id },
-    });
+    const info = await servicePost(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
+      {
+        body: { documentId: document.id },
+      }
+    );
     expect(info.status).toEqual(404);
 
-    const mark = await servicePost("/api/verifications.markOutdated", ctx.admin, {
-      body: { documentId: document.id, reasonKind: "drift" },
-    });
+    const mark = await servicePost(
+      "/api/verifications.markOutdated",
+      ctx.admin,
+      {
+        body: { documentId: document.id, reasonKind: "drift" },
+      }
+    );
     expect(mark.status).toEqual(404);
     await verification.reload();
     expect(verification.status).toEqual(VerificationStatus.Verified);
@@ -200,7 +208,9 @@ describe("#verifications.serviceExpired", () => {
       documentId: neverVerified.id,
     });
 
-    const res = await servicePost("/api/verifications.serviceExpired", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
       {
         body: {},
       }
@@ -219,7 +229,9 @@ describe("#verifications.serviceExpired", () => {
 
     // Restoring the archived document brings it back.
     await archived.document.update({ archivedAt: null });
-    const again = await servicePost("/api/verifications.serviceExpired", ctx.admin,
+    const again = await servicePost(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
       {
         body: {},
       }
@@ -250,7 +262,9 @@ describe("#verifications.serviceExpired", () => {
     });
     const longer = await buildVerified(ctx, 7, { periodMonths: 12 });
 
-    const res = await servicePost("/api/verifications.serviceExpired", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
       {
         body: {},
       }
@@ -267,7 +281,9 @@ describe("#verifications.serviceExpired", () => {
     await buildVerified(ctx, 8);
     await buildVerified(ctx, 9);
 
-    const res = await servicePost("/api/verifications.serviceExpired", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.serviceExpired",
+      ctx.admin,
       {
         body: { limit: 1, offset: 1 },
       }
@@ -283,7 +299,9 @@ describe("#verifications.markOutdated", () => {
     const ctx = await setup();
     const { document } = await buildVerified(ctx, 7);
 
-    const res = await servicePost("/api/verifications.markOutdated", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.markOutdated",
+      ctx.admin,
       {
         body: { documentId: document.id, reasonKind: "expired" },
       }
@@ -299,6 +317,50 @@ describe("#verifications.markOutdated", () => {
     expect(event).toBeTruthy();
   });
 
+  it("does nothing for expired when the document was just verified", async () => {
+    const ctx = await setup();
+    const { document, verification } = await buildVerified(ctx, 0);
+
+    const res = await servicePost(
+      "/api/verifications.markOutdated",
+      ctx.admin,
+      { body: { documentId: document.id, reasonKind: "expired" } }
+    );
+
+    expect(res.status).toEqual(200);
+    await verification.reload();
+    expect(verification.status).toEqual(VerificationStatus.Verified);
+    expect(verification.outdatedAt).toBeNull();
+    expect(
+      await Event.count({
+        where: { name: "documents.outdate", documentId: document.id },
+      })
+    ).toEqual(0);
+  });
+
+  it("does nothing for expired when the document was never verified", async () => {
+    const ctx = await setup();
+    const { document, verification } = await buildVerified(ctx, 0, {
+      status: VerificationStatus.Unverified,
+      verifiedAt: null,
+    });
+
+    const res = await servicePost(
+      "/api/verifications.markOutdated",
+      ctx.admin,
+      { body: { documentId: document.id, reasonKind: "expired" } }
+    );
+
+    expect(res.status).toEqual(200);
+    await verification.reload();
+    expect(verification.status).toEqual(VerificationStatus.Unverified);
+    expect(
+      await Event.count({
+        where: { name: "documents.outdate", documentId: document.id },
+      })
+    ).toEqual(0);
+  });
+
   it("keeps the original reason when already outdated", async () => {
     const ctx = await setup();
     const { document, verification } = await buildVerified(ctx, 7, {
@@ -308,7 +370,9 @@ describe("#verifications.markOutdated", () => {
       outdatedReasonText: "Wrong",
     });
 
-    const res = await servicePost("/api/verifications.markOutdated", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.markOutdated",
+      ctx.admin,
       {
         body: { documentId: document.id, reasonKind: "drift" },
       }
@@ -331,7 +395,9 @@ describe("#verifications.markOutdated", () => {
       status: VerificationStatus.Unverified,
     });
 
-    const res = await servicePost("/api/verifications.markOutdated", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.markOutdated",
+      ctx.admin,
       {
         body: {
           documentId: document.id,
@@ -412,7 +478,9 @@ describe("#verifications.serviceChanged", () => {
     });
     await buildVerified(ctx, 1);
 
-    const res = await servicePost("/api/verifications.serviceChanged", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.serviceChanged",
+      ctx.admin,
       {
         body: {
           since: subMonths(new Date(), 1).toISOString(),
@@ -441,7 +509,9 @@ describe("#verifications.serviceChanged", () => {
       outdatedReasonKind: OutdatedReasonKind.Flag,
     });
 
-    const res = await servicePost("/api/verifications.serviceChanged", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.serviceChanged",
+      ctx.admin,
       {
         body: {
           since: subMonths(new Date(), 1).toISOString(),
@@ -462,7 +532,9 @@ describe("#verifications.serviceAdmins", () => {
     const ctx = await setup();
     await buildAdmin({ teamId: ctx.team.id, suspendedAt: new Date() });
 
-    const res = await servicePost("/api/verifications.serviceAdmins", ctx.admin,
+    const res = await servicePost(
+      "/api/verifications.serviceAdmins",
+      ctx.admin,
       {
         body: {},
       }
@@ -490,10 +562,14 @@ describe("outdatedReason.by", () => {
       body: { documentId: expired.document.id, reasonKind: "expired" },
     });
 
-    const flaggedRes = await servicePost("/api/verifications.serviceInfo", ctx.admin,
+    const flaggedRes = await servicePost(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
       { body: { documentId: flagged.document.id } }
     );
-    const expiredRes = await servicePost("/api/verifications.serviceInfo", ctx.admin,
+    const expiredRes = await servicePost(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
       { body: { documentId: expired.document.id } }
     );
 

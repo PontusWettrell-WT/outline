@@ -77,9 +77,7 @@ describe("VerificationRules", () => {
               {
                 type: "text",
                 text: "lo ",
-                marks: [
-                  { type: "comment", attrs: { id: "c1", userId: "u1" } },
-                ],
+                marks: [{ type: "comment", attrs: { id: "c1", userId: "u1" } }],
               },
               {
                 type: "text",
