@@ -677,6 +677,67 @@ describe("#verifications.setPeriod", () => {
   });
 });
 
+describe("#verifications.periods", () => {
+  it("returns the default for a workspace and a collection without rows", async () => {
+    const { team, collection } = await setup();
+    const member = await buildUser({ teamId: team.id });
+
+    const workspace = await server.post("/api/verifications.periods", member, {
+      body: {},
+    });
+    expect(workspace.status).toEqual(200);
+    expect((await workspace.json()).data).toEqual({
+      months: null,
+      effective: 6,
+    });
+
+    const res = await server.post("/api/verifications.periods", member, {
+      body: { collectionId: collection.id },
+    });
+    expect((await res.json()).data).toEqual({ months: null, effective: 6 });
+  });
+
+  it("returns the collection period once it is set", async () => {
+    const { team, collection } = await setup();
+    const admin = await buildAdmin({ teamId: team.id });
+    await server.post("/api/verifications.setPeriod", admin, {
+      body: { collectionId: collection.id, months: 3 },
+    });
+
+    const res = await server.post("/api/verifications.periods", admin, {
+      body: { collectionId: collection.id },
+    });
+
+    expect(res.status).toEqual(200);
+    expect((await res.json()).data).toEqual({ months: 3, effective: 3 });
+  });
+
+  it("falls back to the workspace period for a collection", async () => {
+    const { team, collection } = await setup();
+    const admin = await buildAdmin({ teamId: team.id });
+    await server.post("/api/verifications.setPeriod", admin, {
+      body: { months: 12 },
+    });
+
+    const res = await server.post("/api/verifications.periods", admin, {
+      body: { collectionId: collection.id },
+    });
+
+    expect((await res.json()).data).toEqual({ months: null, effective: 12 });
+  });
+
+  it("returns 403 for a collection the user cannot read", async () => {
+    const { collection } = await setup();
+    const outsider = await buildUser();
+
+    const res = await server.post("/api/verifications.periods", outsider, {
+      body: { collectionId: collection.id },
+    });
+
+    expect(res.status).toEqual(403);
+  });
+});
+
 describe("writes on an ineligible document", () => {
   it("returns 400 for every write on a draft", async () => {
     const team = await buildTeam();

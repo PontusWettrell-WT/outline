@@ -23,6 +23,7 @@ import {
   buildBackupOptions,
   ownerAssignBody,
 } from "./assignment";
+import { PeriodSelect } from "./PeriodSelect";
 import type { VerificationRoute } from "./useVerification";
 
 interface Props {
@@ -163,6 +164,9 @@ export const VerificationPopover = observer(function VerificationPopover({
       {abilities.assign && !flagging ? (
         <AssignSection info={info} run={run} busy={busy} />
       ) : null}
+      {abilities.setPeriod && !flagging ? (
+        <PeriodSection info={info} run={run} busy={busy} />
+      ) : null}
     </Flex>
   );
 });
@@ -302,6 +306,26 @@ const AssignSection = observer(function AssignSection({
     </Assign>
   );
 });
+
+const PeriodSection = ({ info, run, busy }: AssignProps) => {
+  const handleChange = React.useCallback(
+    (months: number | null) => {
+      void run("setPeriod", { months }, false);
+    },
+    [run]
+  );
+
+  return (
+    <Assign>
+      <PeriodSelect
+        value={info.periodOverrideMonths}
+        inheritedMonths={info.periodMonths}
+        onChange={handleChange}
+        disabled={busy}
+      />
+    </Assign>
+  );
+};
 
 const Details = styled.div`
   & > p {

@@ -2,6 +2,7 @@ import { observer } from "mobx-react";
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { errToString } from "@shared/utils/error";
+import { CollectionPeriodField } from "~/components/Verification/CollectionPeriodField";
 import useStores from "~/hooks/useStores";
 import type { FormData } from "./CollectionForm";
 import { CollectionForm } from "./CollectionForm";
@@ -30,5 +31,10 @@ export const CollectionEdit = observer(function CollectionEdit_({
     [collection, onSubmit]
   );
 
-  return <CollectionForm collection={collection} handleSubmit={handleSubmit} />;
+  return (
+    <>
+      <CollectionPeriodField collectionId={collectionId} />
+      <CollectionForm collection={collection} handleSubmit={handleSubmit} />
+    </>
+  );
 });

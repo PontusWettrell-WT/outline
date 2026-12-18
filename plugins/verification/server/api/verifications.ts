@@ -166,6 +166,31 @@ router.post(
 );
 
 router.post(
+  "verifications.periods",
+  auth(),
+  validate(T.VerificationsPeriodsSchema),
+  async (ctx: APIContext<T.VerificationsPeriodsReq>) => {
+    const { collectionId } = ctx.input.body;
+    const { user } = ctx.state.auth;
+
+    if (collectionId) {
+      const collection = await Collection.findByPk(collectionId, {
+        userId: user.id,
+        rejectOnEmpty: true,
+      });
+      authorize(user, "read", collection);
+    }
+
+    ctx.body = {
+      data: await VerificationService.getPeriod(
+        user.teamId,
+        collectionId ?? null
+      ),
+    };
+  }
+);
+
+router.post(
   "verifications.setPeriod",
   auth(),
   validate(T.VerificationsSetPeriodSchema),

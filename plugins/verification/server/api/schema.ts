@@ -100,6 +100,17 @@ export type VerificationsSetPeriodReq = z.infer<
   typeof VerificationsSetPeriodSchema
 >;
 
+export const VerificationsPeriodsSchema = BaseSchema.extend({
+  body: z.object({
+    /** The collection to read the period of, omit for the workspace. */
+    collectionId: z.uuid().optional(),
+  }),
+});
+
+export type VerificationsPeriodsReq = z.infer<
+  typeof VerificationsPeriodsSchema
+>;
+
 export const VerificationsServiceExpiredSchema = BaseSchema.extend({
   body: z.object({}),
 });
