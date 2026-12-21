@@ -72,7 +72,7 @@ vi.mock("~/components/Verification/VerificationPopover", () => ({
 }));
 const t = vi.hoisted(
   () => (key: string, options?: Record<string, string>) =>
-    key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) => options?.[name] ?? "")
+    key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) => options?.[name] ?? ""),
 );
 
 vi.mock("react-i18next", async () => {
@@ -106,7 +106,7 @@ async function renderList(onAssigned = vi.fn()) {
         <ThemeProvider theme={buildLightTheme({})}>
           <UnownedDocuments onAssigned={onAssigned} />
         </ThemeProvider>
-      </MemoryRouter>
+      </MemoryRouter>,
     );
   });
   return {
@@ -121,7 +121,7 @@ async function renderList(onAssigned = vi.fn()) {
 
 function button(container: HTMLElement, label: string) {
   return Array.from(container.querySelectorAll("button")).find(
-    (b) => b.textContent === label
+    (b) => b.textContent === label,
   );
 }
 
@@ -141,6 +141,21 @@ describe("UnownedDocuments", () => {
     expect(container.querySelectorAll("li")).toHaveLength(2);
     expect(container.textContent).toContain("Doc 1");
     expect(button(container, "Load more")).toBeUndefined();
+    await unmount();
+  });
+
+  it("unowned rows show their open change request count", async () => {
+    postMock.mockResolvedValueOnce({
+      data: [
+        { ...makeItems(1)[0], openChangeRequestCount: 2 },
+        { ...makeItems(1, 1)[0], openChangeRequestCount: 0 },
+      ],
+    });
+    const { container, unmount } = await renderList();
+    const rows = container.querySelectorAll("li");
+
+    expect(rows[0].textContent).toContain("2 open change request");
+    expect(rows[1].textContent).not.toContain("open change request");
     await unmount();
   });
 
@@ -185,7 +200,7 @@ describe("UnownedDocuments", () => {
 
     expect(toastError).toHaveBeenCalledWith("boom");
     expect(container.textContent).toContain(
-      "Could not load unowned documents."
+      "Could not load unowned documents.",
     );
 
     postMock.mockResolvedValueOnce({ data: makeItems(1) });

@@ -50,7 +50,7 @@ function MyDocuments() {
         setVerifyingId(undefined);
       }
     },
-    [refresh, t]
+    [refresh, t],
   );
 
   const handleShowMine = React.useCallback(() => setTab("mine"), []);
@@ -81,6 +81,7 @@ function MyDocuments() {
           <Subheading>{t("Needs your attention")}</Subheading>
           <AttentionList
             items={data.attention}
+            changeRequests={data.changeRequests}
             verifyingId={verifyingId}
             onVerify={handleVerify}
           />

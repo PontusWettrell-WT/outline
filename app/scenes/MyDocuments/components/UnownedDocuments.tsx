@@ -45,7 +45,7 @@ export function UnownedDocuments({ onAssigned }: Props) {
     try {
       const res = await client.post<{ data: UnownedDocumentItem[] }>(
         "/verifications.unowned",
-        { offset: offset.current, limit: PAGE_SIZE }
+        { offset: offset.current, limit: PAGE_SIZE },
       );
       offset.current += res.data.length;
       setItems((prev) => [...prev, ...res.data]);
@@ -76,7 +76,7 @@ export function UnownedDocuments({ onAssigned }: Props) {
       setItems((prev) => prev.filter((i) => i.documentId !== documentId));
       onAssigned();
     },
-    [onAssigned]
+    [onAssigned],
   );
 
   return (
@@ -138,6 +138,14 @@ const UnownedRow = React.memo(function UnownedRow({
               {t("No owner since")} <Time dateTime={item.unownedAt} addSuffix />
             </>
           ) : null}
+          {item.openChangeRequestCount > 0 ? (
+            <>
+              {" · "}
+              {t("{{ count }} open change request", {
+                count: item.openChangeRequestCount,
+              })}
+            </>
+          ) : null}
         </Text>
       </Main>
       <Popover open={open} onOpenChange={setOpen}>
@@ -171,7 +179,7 @@ const AssignContent = observer(function AssignContent({
   const { t } = useTranslation();
   const document = React.useMemo(
     () => ({ id: documentId, updatedAt: "" }),
-    [documentId]
+    [documentId],
   );
   const { info, perform } = useVerification(document);
   const [busy, setBusy] = React.useState(false);
@@ -188,7 +196,7 @@ const AssignContent = observer(function AssignContent({
         setBusy(false);
       }
     },
-    [perform, t]
+    [perform, t],
   );
 
   // The row leaves the list once an owner has been set.

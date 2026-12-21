@@ -6,10 +6,12 @@ import { ThemeProvider } from "styled-components";
 import { buildLightTheme } from "@shared/styles/theme";
 import {
   AttentionKind,
+  ChangeRequestAttentionKind,
   OutdatedReasonKind,
   VerificationStatus,
 } from "../../../plugins/verification/shared/types";
 import type {
+  MyChangeRequestItem,
   MyDocumentItem,
   MyDocumentsResponse,
 } from "../../../plugins/verification/shared/types";
@@ -110,8 +112,11 @@ const unverified = makeItem({
 });
 
 function setup(
-  data: Omit<MyDocumentsResponse, "changeRequests"> | undefined,
-  opts: { admin?: boolean; error?: boolean } = {}
+  data:
+    | (Omit<MyDocumentsResponse, "changeRequests"> &
+        Partial<Pick<MyDocumentsResponse, "changeRequests">>)
+    | undefined,
+  opts: { admin?: boolean; error?: boolean } = {},
 ) {
   useMyDocumentsMock.mockReturnValue({
     data: data && { changeRequests: [], ...data },
@@ -133,7 +138,7 @@ async function renderPage() {
         <ThemeProvider theme={buildLightTheme({})}>
           <MyDocuments />
         </ThemeProvider>
-      </MemoryRouter>
+      </MemoryRouter>,
     );
   });
   return {
@@ -147,7 +152,7 @@ async function renderPage() {
 
 function buttons(container: HTMLElement, label: string) {
   return Array.from(container.querySelectorAll("button")).filter(
-    (b) => b.textContent === label
+    (b) => b.textContent === label,
   );
 }
 
@@ -174,6 +179,49 @@ describe("MyDocuments", () => {
     expect(rows[2].textContent).toContain("Runbook");
     expect(container.textContent).toContain("Backup: Ops");
     expect(container.textContent).toContain("Support");
+    await unmount();
+  });
+
+  it("shows review and needs-update rows before document rows", async () => {
+    const changeRequests: MyChangeRequestItem[] = [
+      {
+        changeRequestId: "cr1",
+        documentId: "d9",
+        documentTitle: "Handbook page",
+        collectionName: "Handbook",
+        summary: "Fix typo",
+        authorName: "Ada",
+        kind: ChangeRequestAttentionKind.Review,
+        at: "2027-01-01T00:00:00.000Z",
+      },
+      {
+        changeRequestId: "cr2",
+        documentId: "d8",
+        documentTitle: "Policy",
+        collectionName: "Handbook",
+        summary: "New wording",
+        authorName: "Me",
+        kind: ChangeRequestAttentionKind.NeedsUpdate,
+        at: "2027-01-01T00:00:00.000Z",
+      },
+    ];
+    setup({ attention: [outdated], documents: [outdated], changeRequests });
+    const { container, unmount } = await renderPage();
+    const rows = Array.from(container.querySelectorAll("li"));
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain("Handbook page");
+    expect(rows[0].textContent).toContain("Review change request");
+    expect(rows[0].textContent).toContain("· Fix typo");
+    expect(rows[0].querySelector("a")?.getAttribute("href")).toBe(
+      "/change-requests/cr1",
+    );
+    expect(rows[1].textContent).toContain("Change request needs an update");
+    expect(rows[1].textContent).toContain("· New wording");
+    expect(rows[2].textContent).toContain("Pricing");
+    expect(container.textContent).not.toContain(
+      "Nothing needs your attention.",
+    );
     await unmount();
   });
 

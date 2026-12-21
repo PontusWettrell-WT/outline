@@ -5,17 +5,24 @@ import styled from "styled-components";
 import { s } from "@shared/styles";
 import {
   AttentionKind,
+  ChangeRequestAttentionKind,
   OutdatedReasonKind,
 } from "../../../../plugins/verification/shared/types";
-import type { MyDocumentItem } from "../../../../plugins/verification/shared/types";
+import type {
+  MyChangeRequestItem,
+  MyDocumentItem,
+} from "../../../../plugins/verification/shared/types";
 import Button from "~/components/Button";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
+import { changeRequestPath } from "~/utils/routeHelpers";
 import { StatusPill } from "./StatusPill";
 
 interface Props {
   /** The documents that need attention, in display order. */
   items: MyDocumentItem[];
+  /** The change requests to review or update, shown before the documents. */
+  changeRequests: MyChangeRequestItem[];
   /** The id of the document being verified, if any. */
   verifyingId: string | undefined;
   /** Called with a document id when its Verify button is clicked. */
@@ -28,10 +35,15 @@ interface Props {
  * @param props the component props.
  * @returns the list, or an empty state.
  */
-export function AttentionList({ items, verifyingId, onVerify }: Props) {
+export function AttentionList({
+  items,
+  changeRequests,
+  verifyingId,
+  onVerify,
+}: Props) {
   const { t } = useTranslation();
 
-  if (!items.length) {
+  if (!items.length && !changeRequests.length) {
     return (
       <Text as="p" type="secondary">
         {t("Nothing needs your attention.")}
@@ -41,6 +53,9 @@ export function AttentionList({ items, verifyingId, onVerify }: Props) {
 
   return (
     <List>
+      {changeRequests.map((item) => (
+        <ChangeRequestRow key={item.changeRequestId} item={item} />
+      ))}
       {items.map((item) => (
         <AttentionRow
           key={item.documentId}
@@ -52,6 +67,33 @@ export function AttentionList({ items, verifyingId, onVerify }: Props) {
     </List>
   );
 }
+
+const ChangeRequestRow = React.memo(function ChangeRequestRow({
+  item,
+}: {
+  item: MyChangeRequestItem;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <Row>
+      <Main>
+        <Link to={changeRequestPath(item.changeRequestId)}>
+          {item.documentTitle}
+        </Link>
+        <Text as="p" type="tertiary" size="small">
+          {item.collectionName}
+        </Text>
+        <Text as="p" type="secondary" size="small">
+          {item.kind === ChangeRequestAttentionKind.NeedsUpdate
+            ? t("Change request needs an update")
+            : t("Review change request")}
+          {item.summary ? ` · ${item.summary}` : ""}
+        </Text>
+      </Main>
+    </Row>
+  );
+});
 
 interface RowProps {
   item: MyDocumentItem;
@@ -67,7 +109,7 @@ const AttentionRow = React.memo(function AttentionRow({
   const { t } = useTranslation();
   const handleVerify = React.useCallback(
     () => onVerify(item.documentId),
-    [onVerify, item.documentId]
+    [onVerify, item.documentId],
   );
 
   return (
