@@ -139,8 +139,10 @@ describe("ChangeRequestProcessor", () => {
     const events = await Event.findAll({
       where: { name: "changeRequests.needs_rebase", documentId: document.id },
     });
-    expect(events.map((e) => e.modelId).sort()).toEqual(
-      [first.id, second.id].sort()
+    const byId = (a: string | null, b: string | null) =>
+      (a ?? "").localeCompare(b ?? "");
+    expect(events.map((e) => e.modelId).sort(byId)).toEqual(
+      [first.id, second.id].sort(byId)
     );
     expect(events.every((e) => e.actorId === user.id)).toBe(true);
 

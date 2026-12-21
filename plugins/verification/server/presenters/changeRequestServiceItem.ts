@@ -111,5 +111,5 @@ async function canRead(user: User, document: Document): Promise<boolean> {
   const withMembership = await Document.findByPk(document.id, {
     userId: user.id,
   });
-  return !!withMembership && can(user, "read", withMembership);
+  return !!withMembership && !!can(user, "read", withMembership);
 }

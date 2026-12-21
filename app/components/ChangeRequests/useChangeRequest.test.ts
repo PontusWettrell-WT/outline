@@ -45,7 +45,7 @@ describe("useChangeRequest", () => {
     expect(ref.current?.request?.id).toBe("cr-1");
 
     post.mockResolvedValueOnce({ data: item({ status: "open" as never }) });
-    let result: ChangeRequestItem | null = null;
+    let result: ChangeRequestItem | null | undefined = null;
     await act(async () => {
       result = await ref.current!.perform("submit");
     });
@@ -71,7 +71,7 @@ describe("useChangeRequest", () => {
   it("returns null without a toast when withdrawing a draft returns no data", async () => {
     const { ref, unmount } = await renderHook();
     post.mockResolvedValueOnce({ success: true });
-    let result: ChangeRequestItem | null = item();
+    let result: ChangeRequestItem | null | undefined = item();
     await act(async () => {
       result = await ref.current!.perform("withdraw");
     });
