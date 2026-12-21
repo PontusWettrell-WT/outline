@@ -265,7 +265,9 @@ function DocumentEditor(props: Props) {
         <VerificationRow>
           <VerificationBadge document={document as Document} />
           <CoverageMeta>
-            <VerificationCoverage documentId={document.id} />
+            {document.isDraft ? null : (
+              <VerificationCoverage documentId={document.id} />
+            )}
           </CoverageMeta>
         </VerificationRow>
       ) : null}

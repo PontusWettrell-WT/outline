@@ -74,22 +74,28 @@ export function VerificationCoverage({
           aria-label={t("Not verified yet")}
           align="start"
         >
-          <Heading>{t("Not verified yet")}</Heading>
-          <List>
-            {coverage.notVerified.map((item) => (
-              <Row key={item.id}>
-                <Link to={item.url}>{item.title}</Link>
-                <Status $status={item.status}>
-                  {item.status === VerificationStatus.Outdated
-                    ? t("Outdated")
-                    : t("Unverified")}
-                </Status>
-              </Row>
-            ))}
-          </List>
-          {remaining > 0 ? (
-            <More>{t("and {{ count }} more", { count: remaining })}</More>
-          ) : null}
+          {coverage.notVerifiedCount === 0 ? (
+            <AllVerified>{t("All pages are verified")}</AllVerified>
+          ) : (
+            <>
+              <Heading>{t("Not verified yet")}</Heading>
+              <List>
+                {coverage.notVerified.map((item) => (
+                  <Row key={item.id}>
+                    <Link to={item.url}>{item.title}</Link>
+                    <Status $status={item.status}>
+                      {item.status === VerificationStatus.Outdated
+                        ? t("Outdated")
+                        : t("Unverified")}
+                    </Status>
+                  </Row>
+                ))}
+              </List>
+              {remaining > 0 ? (
+                <More>{t("and {{ count }} more", { count: remaining })}</More>
+              ) : null}
+            </>
+          )}
         </PopoverContent>
       </Popover>
     </>
@@ -159,6 +165,11 @@ const Status = styled.span<{ $status: VerificationStatus }>`
   line-height: 18px;
 
   ${(props) => statusColors(props.$status)}
+`;
+
+const AllVerified = styled.div`
+  font-size: 14px;
+  color: ${s("textSecondary")};
 `;
 
 const More = styled.div`

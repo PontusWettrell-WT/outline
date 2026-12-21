@@ -185,6 +185,25 @@ describe("VerificationCoverage", () => {
     await unmount();
   });
 
+  it("says all pages are verified instead of an empty list at 100%", async () => {
+    const { container, unmount } = await renderCoverage(
+      makeCoverage({
+        verified: 3,
+        total: 3,
+        notVerified: [],
+        notVerifiedCount: 0,
+      })
+    );
+    const trigger = container.querySelector("button") as HTMLButtonElement;
+    await act(async () => {
+      trigger.click();
+    });
+    const body = window.document.body;
+    expect(body.textContent).toContain("All pages are verified");
+    expect(body.textContent).not.toContain("Not verified yet");
+    await unmount();
+  });
+
   it("posts the document id for a document target", async () => {
     const { unmount } = await renderCoverage(makeCoverage(), {
       documentId: "doc-1",
