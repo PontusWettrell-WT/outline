@@ -35,6 +35,8 @@ function DraftEditor({ request, perform, conflict }: Props) {
   const [title, setTitle] = React.useState(request.title);
   const [summary, setSummary] = React.useState(request.summary ?? "");
   const [busy, setBusy] = React.useState(false);
+  // Bumped after a rebase so the editor remounts with the rebased content.
+  const [editorKey, setEditorKey] = React.useState(0);
 
   // The latest values, readable from the debounced save.
   const latest = React.useRef<{
@@ -126,8 +128,22 @@ function DraftEditor({ request, perform, conflict }: Props) {
 
   const handleUpdate = React.useCallback(async () => {
     setBusy(true);
+    // Edits made before the rebase are against the old base: drop them.
+    clearTimeout(timer.current);
+    dirty.current = false;
     try {
-      await perform("rebase");
+      const rebased = await perform("rebase");
+      if (rebased) {
+        clearTimeout(timer.current);
+        dirty.current = false;
+        latest.current = {
+          title: rebased.title,
+          summary: latest.current.summary,
+          content: undefined,
+        };
+        setTitle(rebased.title);
+        setEditorKey((key) => key + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -182,6 +198,7 @@ function DraftEditor({ request, perform, conflict }: Props) {
         onChange={handleSummary}
       />
       <Editor
+        key={editorKey}
         defaultValue={request.content}
         onChange={handleContent}
         // No `id` and no `uploadFile`: the editor neither loads nor saves the

@@ -8,6 +8,10 @@ import { buildLightTheme } from "@shared/styles/theme";
 import type { ChangeRequestItem } from "../../../plugins/verification/shared/changeRequests";
 import DraftEditor from "./components/DraftEditor";
 
+const editorProps = vi.hoisted(() => ({
+  current: {} as Record<string, unknown>,
+}));
+
 vi.mock("react-i18next", async () => {
   const actual = await vi.importActual<typeof ReactI18next>("react-i18next");
   return {
@@ -16,13 +20,17 @@ vi.mock("react-i18next", async () => {
   };
 });
 vi.mock("~/components/Editor", () => ({
-  default: (props: Record<string, unknown>) => (
+  default: (props: Record<string, unknown>) => {
+    editorProps.current = props;
+    return (
     <div
       data-testid="editor"
+      data-default={JSON.stringify(props.defaultValue)}
       data-has-id={String(props.id !== undefined)}
       data-has-upload={String(props.uploadFile !== undefined)}
     />
-  ),
+    );
+  },
 }));
 vi.mock("~/components/ChangeRequests/ProposalDiff", () => ({
   default: () => <div data-testid="diff" />,
@@ -150,5 +158,64 @@ describe("DraftEditor", () => {
     });
     expect(container.textContent).toContain("Your earlier proposal");
     expect(container.querySelector("[data-testid=diff]")).not.toBeNull();
+  });
+
+  it("reseeds the editor after Update", async () => {
+    vi.useFakeTimers();
+    try {
+      const oldDoc = { type: "doc", content: [{ type: "paragraph" }] };
+      const newDoc = { type: "doc", content: [{ type: "heading" }] };
+      const rebased = makeRequest({
+        title: "Fresh",
+        content: newDoc as never,
+        summary: "Because",
+        previousProposal: {
+          title: "Hello",
+          content: oldDoc,
+          baseTitle: "Hello",
+          baseContent: doc,
+        } as never,
+      });
+      const { container, perform, draw, button } = await render({
+        request: makeRequest({ summary: "Because", content: oldDoc as never }),
+        conflict: true,
+      });
+      perform.mockResolvedValueOnce(rebased);
+      expect(container.textContent).toContain(
+        "The document changed while you were writing"
+      );
+      const editor = () => container.querySelector("[data-testid=editor]")!;
+      expect(editor().getAttribute("data-default")).toContain("paragraph");
+
+      // An edit made against the old base is still waiting to be saved.
+      const onChange = editorProps.current.onChange as (
+        value: () => unknown
+      ) => void;
+      await act(async () => {
+        onChange(() => oldDoc);
+      });
+
+      await act(async () => {
+        button("Update")!.click();
+      });
+      expect(perform).toHaveBeenCalledWith("rebase");
+      await draw({ request: rebased, conflict: false });
+
+      expect(editor().getAttribute("data-default")).toContain("heading");
+      expect(container.textContent).not.toContain(
+        "The document changed while you were writing"
+      );
+      expect(container.textContent).toContain("Your earlier proposal");
+      expect(
+        (container.querySelector("input") as HTMLInputElement).value
+      ).toBe("Fresh");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(perform).not.toHaveBeenCalledWith("update", expect.anything());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
