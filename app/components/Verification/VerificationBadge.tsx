@@ -1,6 +1,7 @@
 import { observer } from "mobx-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import styled, { css } from "styled-components";
 import { s } from "@shared/styles";
 import { VerificationStatus } from "../../../plugins/verification/shared/types";
@@ -10,12 +11,13 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "~/components/primitives/Popover";
+import { documentChangeRequestsPath } from "~/utils/routeHelpers";
 import { useVerification } from "./useVerification";
 import { VerificationPopover } from "./VerificationPopover";
 
 interface Props {
   /** The document to show verification status for. */
-  document: Pick<Document, "id" | "updatedAt">;
+  document: Document;
 }
 
 /**
@@ -76,6 +78,16 @@ export const VerificationBadge = observer(function VerificationBadge({
           ? `· ${t("Owner: {{ name }}", { name: info.owner.name })}`
           : `· ${t("No owner")}`}
       </Owner>
+      {info.openChangeRequestCount > 0 ? (
+        <Owner>
+          {"· "}
+          <Link to={documentChangeRequestsPath(document)}>
+            {t("{{ count }} open change request", {
+              count: info.openChangeRequestCount,
+            })}
+          </Link>
+        </Owner>
+      ) : null}
     </Wrapper>
   );
 });

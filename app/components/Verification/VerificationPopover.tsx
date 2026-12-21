@@ -2,6 +2,7 @@ import { observer } from "mobx-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
+import { useHistory } from "react-router-dom";
 import { toast } from "sonner";
 import { s } from "@shared/styles";
 import {
@@ -19,6 +20,7 @@ import Time from "~/components/Time";
 import useCurrentUser from "~/hooks/useCurrentUser";
 import useStores from "~/hooks/useStores";
 import { client } from "~/utils/ApiClient";
+import { changeRequestPath } from "~/utils/routeHelpers";
 import type { Named } from "./assignment";
 import {
   SELF,
@@ -61,6 +63,7 @@ export const VerificationPopover = observer(function VerificationPopover({
 }: Props) {
   const { t } = useTranslation();
   const { abilities } = info;
+  const history = useHistory();
   const [flagging, setFlagging] = React.useState(false);
   const [reason, setReason] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -92,6 +95,21 @@ export const VerificationPopover = observer(function VerificationPopover({
     () => run("claim", claimBody(claimFor)),
     [run, claimFor]
   );
+  const handlePropose = React.useCallback(async () => {
+    setBusy(true);
+    try {
+      const res = await client.post<{ data: { id: string } }>(
+        "/changeRequests.create",
+        { documentId: info.documentId }
+      );
+      onDone();
+      history.push(changeRequestPath(res.data.id));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("Request failed"));
+    } finally {
+      setBusy(false);
+    }
+  }, [info.documentId, onDone, history, t]);
   const handleStartFlag = React.useCallback(() => setFlagging(true), []);
   const handleCancelFlag = React.useCallback(() => {
     setFlagging(false);
@@ -173,6 +191,11 @@ export const VerificationPopover = observer(function VerificationPopover({
           {abilities.flag ? (
             <Button neutral onClick={handleStartFlag} disabled={busy}>
               {t("Flag as outdated")}
+            </Button>
+          ) : null}
+          {abilities.proposeChange ? (
+            <Button neutral onClick={handlePropose} disabled={busy}>
+              {t("Propose a change")}
             </Button>
           ) : null}
         </Flex>

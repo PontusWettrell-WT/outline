@@ -159,6 +159,11 @@ function AuthenticatedRoutes() {
                 component={Scenes.Document.Component}
               />
               <Route
+                exact
+                path={`/doc/${documentSlug}/change-requests`}
+                component={Scenes.DocumentChangeRequests.Component}
+              />
+              <Route
                 path={`/doc/${documentSlug}`}
                 component={Scenes.Document.Component}
               />

@@ -11,6 +11,9 @@ export const Archive = lazy(() => import("~/scenes/Archive"));
 export const ChangeRequest = lazy(() => import("~/scenes/ChangeRequest"));
 export const Collection = lazy(() => import("~/scenes/Collection"));
 export const Document = lazy(() => import("~/scenes/Document"));
+export const DocumentChangeRequests = lazy(
+  () => import("~/scenes/DocumentChangeRequests")
+);
 export const Drafts = lazy(() => import("~/scenes/Drafts"));
 export const Home = lazy(() => import("~/scenes/Home"));
 export const MyDocuments = lazy(() => import("~/scenes/MyDocuments"));

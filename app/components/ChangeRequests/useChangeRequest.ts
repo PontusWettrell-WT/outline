@@ -31,12 +31,13 @@ export type PerformChangeRequestAction = (
  *
  * @param id the ID of the change request.
  * @returns the request, a load error, `perform` to run an action, whether the
- * last action failed with a conflict, and `reload`.
+ * last action failed with a conflict (and the server's message for it), and
+ * `reload`.
  */
 export function useChangeRequest(id: string) {
   const [request, setRequest] = React.useState<ChangeRequestItem>();
   const [error, setError] = React.useState<Error>();
-  const [conflict, setConflict] = React.useState(false);
+  const [conflictMessage, setConflictMessage] = React.useState<string>();
 
   const reload = React.useCallback(async () => {
     try {
@@ -57,7 +58,7 @@ export function useChangeRequest(id: string) {
 
   const perform = React.useCallback<PerformChangeRequestAction>(
     async (action, body) => {
-      setConflict(false);
+      setConflictMessage(undefined);
       try {
         const res = await client.post<{ data?: ChangeRequestItem }>(
           `/changeRequests.${action}`,
@@ -74,7 +75,7 @@ export function useChangeRequest(id: string) {
       } catch (err) {
         if (err instanceof ConflictError) {
           // The caller shows the conflict in place, with a way to resolve it.
-          setConflict(true);
+          setConflictMessage(err.message);
         } else {
           toast.error(err instanceof Error ? err.message : String(err));
         }
@@ -84,5 +85,12 @@ export function useChangeRequest(id: string) {
     [id]
   );
 
-  return { request, error, conflict, perform, reload };
+  return {
+    request,
+    error,
+    conflict: conflictMessage !== undefined,
+    conflictMessage,
+    perform,
+    reload,
+  };
 }
