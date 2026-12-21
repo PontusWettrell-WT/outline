@@ -7,6 +7,7 @@ import styled from "styled-components";
 import { s } from "@shared/styles";
 import type { UnownedDocumentItem } from "../../../../plugins/verification/shared/types";
 import Button from "~/components/Button";
+import { openChangeRequestsLabel } from "~/components/ChangeRequests/openChangeRequestsLabel";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
 import {
@@ -141,9 +142,7 @@ const UnownedRow = React.memo(function UnownedRow({
           {item.openChangeRequestCount > 0 ? (
             <>
               {" · "}
-              {t("{{ count }} open change request", {
-                count: item.openChangeRequestCount,
-              })}
+              {openChangeRequestsLabel(t, item.openChangeRequestCount)}
             </>
           ) : null}
         </Text>

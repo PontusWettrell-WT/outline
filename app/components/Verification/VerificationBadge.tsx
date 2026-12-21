@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import styled, { css } from "styled-components";
 import { s } from "@shared/styles";
 import { VerificationStatus } from "../../../plugins/verification/shared/types";
+import { openChangeRequestsLabel } from "~/components/ChangeRequests/openChangeRequestsLabel";
 import type Document from "~/models/Document";
 import {
   Popover,
@@ -82,9 +83,7 @@ export const VerificationBadge = observer(function VerificationBadge({
         <Owner>
           {"· "}
           <Link to={documentChangeRequestsPath(document)}>
-            {t("{{ count }} open change request", {
-              count: info.openChangeRequestCount,
-            })}
+            {openChangeRequestsLabel(t, info.openChangeRequestCount)}
           </Link>
         </Owner>
       ) : null}

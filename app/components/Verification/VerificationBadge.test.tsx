@@ -16,21 +16,13 @@ vi.mock("./useVerification", () => ({
 
 vi.mock("react-i18next", async () => {
   const actual = await vi.importActual<typeof ReactI18next>("react-i18next");
-  const plurals: Record<string, string> = {
-    "{{ count }} open change request": "{{ count }} open change requests",
-  };
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, options?: Record<string, unknown>) => {
-        const template =
-          options?.count !== undefined && options.count !== 1
-            ? (plurals[key] ?? key)
-            : key;
-        return template.replace(/{{\s*(\w+)\s*}}/g, (_m, name) =>
+      t: (key: string, options?: Record<string, unknown>) =>
+        key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) =>
           String(options?.[name] ?? "")
-        );
-      },
+        ),
     }),
   };
 });

@@ -148,14 +148,17 @@ describe("UnownedDocuments", () => {
     postMock.mockResolvedValueOnce({
       data: [
         { ...makeItems(1)[0], openChangeRequestCount: 2 },
-        { ...makeItems(1, 1)[0], openChangeRequestCount: 0 },
+        { ...makeItems(1, 1)[0], openChangeRequestCount: 1 },
+        { ...makeItems(1, 2)[0], openChangeRequestCount: 0 },
       ],
     });
     const { container, unmount } = await renderList();
     const rows = container.querySelectorAll("li");
 
-    expect(rows[0].textContent).toContain("2 open change request");
-    expect(rows[1].textContent).not.toContain("open change request");
+    expect(rows[0].textContent).toContain("2 open change requests");
+    expect(rows[1].textContent).toContain("1 open change request");
+    expect(rows[1].textContent).not.toContain("1 open change requests");
+    expect(rows[2].textContent).not.toContain("open change request");
     await unmount();
   });
 
