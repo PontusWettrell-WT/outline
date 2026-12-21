@@ -92,6 +92,29 @@ export class VerificationRules {
           : null,
       },
     });
+    return this.periodMonthsFrom(verification, document, periods);
+  }
+
+  /**
+   * The verification period in effect for a document, in months, computed from
+   * periods that are already loaded.
+   *
+   * @param verification the verification state of the document.
+   * @param document the document.
+   * @param periods the workspace and collection periods of the team, at
+   * least those of the document's collection and the workspace.
+   * @returns the document override, else the collection, else the workspace
+   * period, else the default.
+   */
+  static periodMonthsFrom(
+    verification: DocumentVerification,
+    document: Document,
+    periods: VerificationPeriod[]
+  ): number {
+    if (verification.periodMonths) {
+      return verification.periodMonths;
+    }
+
     const collectionPeriod = periods.find(
       (p) => p.collectionId && p.collectionId === document.collectionId
     );
@@ -101,6 +124,29 @@ export class VerificationRules {
       collectionPeriod?.months ??
       teamPeriod?.months ??
       DefaultVerificationPeriodMonths
+    );
+  }
+
+  /**
+   * The date until which a verification is valid, computed from periods that
+   * are already loaded.
+   *
+   * @param verification the verification state of the document.
+   * @param document the document.
+   * @param periods the periods, as for `periodMonthsFrom`.
+   * @returns the expiry date, or null if the document was never verified.
+   */
+  static validUntilFrom(
+    verification: DocumentVerification,
+    document: Document,
+    periods: VerificationPeriod[]
+  ): Date | null {
+    if (!verification.verifiedAt) {
+      return null;
+    }
+    return addMonths(
+      verification.verifiedAt,
+      this.periodMonthsFrom(verification, document, periods)
     );
   }
 

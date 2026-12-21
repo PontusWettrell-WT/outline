@@ -1,4 +1,4 @@
-import { addDays, subMonths } from "date-fns";
+import { addDays, addMonths, subMonths } from "date-fns";
 import { CollectionPermission } from "@shared/types";
 import {
   Document,
@@ -1121,6 +1121,52 @@ describe("#verifications.mine", () => {
       "Outdated",
       "Unverified",
     ]);
+  });
+
+  it("applies the document, collection and workspace periods", async () => {
+    const { team, creator, collection: collectionA } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const collectionB = await buildCollection({
+      teamId: team.id,
+      userId: creator.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    await VerificationPeriod.create({ teamId: team.id, months: 12 });
+    await VerificationPeriod.create({
+      teamId: team.id,
+      collectionId: collectionA.id,
+      months: 1,
+    });
+    const verifiedAt = subMonths(new Date(), 3);
+    const verified = {
+      ownerUserId: user.id,
+      status: VerificationStatus.Verified,
+      verifiedAt,
+    };
+    const inA = await buildOwned(team, collectionA, creator.id, verified);
+    const inB = await buildOwned(team, collectionB, creator.id, verified);
+    const overridden = await buildOwned(team, collectionA, creator.id, {
+      ...verified,
+      periodMonths: 2,
+    });
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+    const validUntil = (id: string) =>
+      body.data.documents.find((d: MyDocumentItem) => d.documentId === id)
+        .validUntil;
+
+    expect(res.status).toEqual(200);
+    expect(validUntil(inA.id)).toEqual(addMonths(verifiedAt, 1).toISOString());
+    expect(validUntil(inB.id)).toEqual(addMonths(verifiedAt, 12).toISOString());
+    expect(validUntil(overridden.id)).toEqual(
+      addMonths(verifiedAt, 2).toISOString()
+    );
+    expect(
+      body.data.attention.map((d: MyDocumentItem) => d.documentId).sort()
+    ).toEqual([inA.id, overridden.id].sort());
   });
 
   it("returns 401 without authentication", async () => {

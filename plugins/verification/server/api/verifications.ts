@@ -11,6 +11,8 @@ import {
   Document,
   DocumentVerification,
   Group,
+  User,
+  VerificationPeriod,
 } from "@server/models";
 import { authorize } from "@server/policies";
 import { AuthenticationType } from "@server/types";
@@ -18,6 +20,7 @@ import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { sortAttention } from "../../shared/attention";
 import type { MyDocumentsResponse } from "../../shared/types";
+import type { MyDocumentLookups } from "../presenters/myDocument";
 import { presentMyDocument } from "../presenters/myDocument";
 import { eligibleDocumentInclude } from "../queries";
 import { presentVerification } from "../presenters/verification";
@@ -76,26 +79,45 @@ router.post(
       );
     }
 
-    const [verifications, groups] = await Promise.all([
-      DocumentVerification.findAll({
-        where: { teamId: user.teamId, [Op.or]: ownedBy },
-        include: [eligibleDocumentInclude(collectionIds)],
-      }),
+    const verifications = await DocumentVerification.findAll({
+      where: { teamId: user.teamId, [Op.or]: ownedBy },
+      include: [eligibleDocumentInclude(collectionIds)],
+    });
+    const outdatedByIds = [
+      ...new Set(verifications.flatMap((v) => v.outdatedById ?? [])),
+    ];
+    const periodCollectionIds = [
+      ...new Set(verifications.flatMap((v) => v.document.collectionId ?? [])),
+    ];
+    const [groups, periods, outdatedByUsers] = await Promise.all([
       groupIds.length
         ? Group.findAll({ where: { id: groupIds, teamId: user.teamId } })
         : [],
+      VerificationPeriod.findAll({
+        where: {
+          teamId: user.teamId,
+          collectionId: { [Op.or]: [null, periodCollectionIds] },
+        },
+      }),
+      outdatedByIds.length
+        ? User.findAll({ where: { id: outdatedByIds }, paranoid: false })
+        : [],
     ]);
-    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+    const lookups: MyDocumentLookups = {
+      periods,
+      groupNames: new Map(groups.map((group) => [group.id, group.name])),
+      outdatedBy: new Map(outdatedByUsers.map((u) => [u.id, u])),
+    };
 
-    const documents = (
-      await Promise.all(
-        verifications.map((verification) =>
-          presentMyDocument(verification, user, groupNames, now)
-        )
+    const documents = verifications
+      .map((verification) =>
+        presentMyDocument(verification, user, lookups, now)
       )
-    ).sort((a, b) =>
-      a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
-    );
+      .sort(
+        (a, b) =>
+          a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) ||
+          a.documentId.localeCompare(b.documentId)
+      );
 
     const data: MyDocumentsResponse = {
       attention: sortAttention(documents),
