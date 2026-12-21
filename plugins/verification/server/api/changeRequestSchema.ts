@@ -129,3 +129,32 @@ export const ChangeRequestsCommentsSchema = BaseSchema.extend({
 export type ChangeRequestsCommentsReq = z.infer<
   typeof ChangeRequestsCommentsSchema
 >;
+
+export const ChangeRequestsAcceptSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to accept. */
+    id: z.uuid(),
+  }),
+});
+
+export type ChangeRequestsAcceptReq = z.infer<
+  typeof ChangeRequestsAcceptSchema
+>;
+
+export const ChangeRequestsRejectSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to reject. */
+    id: z.uuid(),
+
+    /** Why the request is rejected. */
+    reason: z
+      .string()
+      .trim()
+      .min(1, { error: "A reason is required" })
+      .max(1000, { error: "The reason must be 1000 characters or less" }),
+  }),
+});
+
+export type ChangeRequestsRejectReq = z.infer<
+  typeof ChangeRequestsRejectSchema
+>;

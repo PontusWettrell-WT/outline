@@ -264,6 +264,79 @@ router.post(
   },
 );
 
+// Only a person may accept or reject, never an API key, OAuth app or agent.
+router.post(
+  "changeRequests.accept",
+  auth({ type: AuthenticationType.APP }),
+  validate(T.ChangeRequestsAcceptSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsAcceptReq>) => {
+    const { id } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document } = await ChangeRequestService.loadVisible(
+      id,
+      user,
+      { transaction: ctx.transaction, allowIneligible: true },
+    );
+    const result = await ChangeRequestService.accept(ctx, request, user);
+
+    // A conflict is answered without throwing, so that the transaction
+    // commits the request's move to Needs Rebase.
+    if (result === "conflict") {
+      ctx.status = 409;
+      ctx.body = {
+        ok: false,
+        error: "document_conflict",
+        status: 409,
+        message: "The document changed since you proposed this",
+      };
+      return;
+    }
+
+    const verification = await DocumentVerification.findOrBuildForDocument(
+      document,
+      { transaction: ctx.transaction },
+    );
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+        verification,
+      }),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.reject",
+  auth({ type: AuthenticationType.APP }),
+  validate(T.ChangeRequestsRejectSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsRejectReq>) => {
+    const { id, reason } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document, verification } =
+      await ChangeRequestService.loadVisible(id, user, {
+        transaction: ctx.transaction,
+        allowIneligible: true,
+      });
+    await ChangeRequestService.reject(
+      request,
+      user,
+      reason,
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+        verification,
+      }),
+    };
+  },
+);
+
 router.post(
   "changeRequests.comment",
   auth(),

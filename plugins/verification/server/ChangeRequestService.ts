@@ -1,7 +1,8 @@
 import { Node } from "prosemirror-model";
 import type { Transaction } from "sequelize";
+import { withTrailingNode } from "@shared/editor/lib/trailingNode";
 import type { ProsemirrorData } from "@shared/types";
-import { schema } from "@server/editor";
+import { schema, serializer } from "@server/editor";
 import {
   AuthorizationError,
   DocumentConflictError,
@@ -14,15 +15,19 @@ import {
   Document,
   DocumentVerification,
   Event,
+  Revision,
 } from "@server/models";
 import type { User } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
+import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import { can } from "@server/policies";
+import type { Context } from "@server/types";
 import { ChangeRequestStatus } from "../shared/changeRequests";
 import type {
   ChangeRequestAbilities,
   ChangeRequestEventName,
 } from "../shared/changeRequests";
+import { VerificationStatus } from "../shared/types";
 import { VerificationRules } from "./VerificationRules";
 import { VerificationService } from "./VerificationService";
 import type { VerificationActor } from "./VerificationService";
@@ -290,20 +295,144 @@ export class ChangeRequestService {
   }
 
   /**
+   * Accepts an Open request: applies its title and content to the document,
+   * as one revision attributed to the author, and keeps a Verified document
+   * Verified, stamped by the acceptor. Nothing is applied when the document
+   * changed since the proposal was based on it: the request then needs a
+   * rebase, and that change is kept, so the caller must not roll back.
+   *
+   * @param ctx the API context, with the transaction that holds the locks.
+   * @param request the request.
+   * @param user the person accepting, an owner who is not the author.
+   * @returns "accepted", or "conflict" when the document changed.
+   * @throws ValidationError if the document is not eligible or the request is
+   * not Open.
+   * @throws AuthorizationError if the user may not accept the request.
+   */
+  static async accept(
+    ctx: Context,
+    request: ChangeRequest,
+    user: User,
+  ): Promise<"accepted" | "conflict"> {
+    const actor = VerificationService.actorFromContext(ctx);
+    const { transaction } = actor;
+    const { document, verification } = await this.lockForReview(
+      request,
+      user,
+      actor,
+      [ChangeRequestStatus.Open],
+    );
+
+    if (VerificationRules.contentHash(document) !== request.baseHash) {
+      await this.markNeedsRebase(request, document, actor);
+      return "conflict";
+    }
+
+    // Normalise as the editor and the API update path do, so that a live
+    // editor saving this state back does not find a difference.
+    let node = Node.fromJSON(schema, request.content);
+    node = ProsemirrorHelper.assignMissingIds(node);
+    document.text = serializer.serialize(node);
+    node = withTrailingNode(node);
+    document.title = request.title;
+    document.content = node.toJSON();
+    DocumentHelper.applyToState(document, node);
+
+    document.lastModifiedById = request.authorUserId ?? user.id;
+    await document.saveWithCtx(ctx);
+    await Revision.createFromDocument(ctx, document);
+
+    const now = new Date();
+    if (verification.status === VerificationStatus.Verified) {
+      // Hash the content as stored, JSONB orders keys differently.
+      const stored = await Document.findByPk(document.id, {
+        transaction,
+        rejectOnEmpty: true,
+      });
+      verification.verifiedAt = now;
+      verification.verifiedById = user.id;
+      verification.verifiedHash = VerificationRules.contentHash(stored);
+      await verification.save({ transaction });
+    }
+
+    request.status = ChangeRequestStatus.Accepted;
+    request.acceptedById = user.id;
+    request.statusChangedAt = now;
+    await request.save({ transaction });
+    await this.emit("changeRequests.accept", request, document, actor);
+
+    // The text changed, so the other open proposals are based on old text.
+    const others = await ChangeRequest.findAll({
+      where: {
+        teamId: request.teamId,
+        documentId: request.documentId,
+        status: ChangeRequestStatus.Open,
+      },
+      order: [["createdAt", "ASC"]],
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
+    for (const other of others) {
+      await this.markNeedsRebase(other, document, actor);
+    }
+
+    return "accepted";
+  }
+
+  /**
+   * Rejects a request that is Open or needs a rebase.
+   *
+   * @param request the request.
+   * @param user the person rejecting, an owner who is not the author.
+   * @param reason why, already trimmed.
+   * @param actor the actor information.
+   * @returns the rejected request.
+   * @throws ValidationError if the document is not eligible or the request
+   * cannot be rejected.
+   * @throws AuthorizationError if the user may not reject the request.
+   */
+  static async reject(
+    request: ChangeRequest,
+    user: User,
+    reason: string,
+    actor: VerificationActor,
+  ): Promise<ChangeRequest> {
+    const { document } = await this.lockForReview(request, user, actor, [
+      ChangeRequestStatus.Open,
+      ChangeRequestStatus.NeedsRebase,
+    ]);
+
+    request.status = ChangeRequestStatus.Rejected;
+    request.rejectedById = user.id;
+    request.rejectReason = reason;
+    request.statusChangedAt = new Date();
+    await request.save({ transaction: actor.transaction });
+
+    await this.emit("changeRequests.reject", request, document, actor);
+    return request;
+  }
+
+  /**
    * Loads a change request the user is allowed to see. A request is hidden,
    * as if missing, when the user cannot read its document, the document is not
    * eligible, or it is someone else's Draft.
    *
    * @param id the request id.
    * @param user the person loading it.
-   * @param options lock the document row, and the transaction to read in.
+   * @param options lock the document row, the transaction to read in, and
+   * `allowIneligible` to leave the eligibility check to the caller, so that an
+   * owner who can read the document is told why it can't be reviewed.
    * @returns the request with its document and verification state.
    * @throws NotFoundError if the request is not visible to the user.
    */
   static async loadVisible(
     id: string,
     user: User,
-    options: { lock?: boolean; transaction?: Transaction } = {},
+    options: {
+      lock?: boolean;
+      transaction?: Transaction;
+      allowIneligible?: boolean;
+    } = {},
   ): Promise<LoadedChangeRequest> {
     const { transaction } = options;
     const request = await ChangeRequest.findOne({
@@ -321,7 +450,8 @@ export class ChangeRequestService {
     if (
       !document ||
       !can(user, "read", document) ||
-      !(await VerificationRules.isEligible(document)) ||
+      (!options.allowIneligible &&
+        !(await VerificationRules.isEligible(document))) ||
       (request.status === ChangeRequestStatus.Draft &&
         request.authorUserId !== user.id)
     ) {
@@ -415,9 +545,11 @@ export class ChangeRequestService {
   private static async lockAndReload(
     request: ChangeRequest,
     actor: VerificationActor,
+    options: { includeState?: boolean } = {},
   ): Promise<Document> {
     const { transaction } = actor;
     const stored = await Document.findByPk(request.documentId, {
+      includeState: options.includeState,
       transaction,
       rejectOnEmpty: true,
     });
@@ -425,6 +557,60 @@ export class ChangeRequestService {
     await stored.reload({ transaction });
     await request.reload({ transaction, lock: transaction.LOCK.UPDATE });
     return stored;
+  }
+
+  /**
+   * Locks a request for an owner's review and checks that it can be reviewed:
+   * the document is eligible, the request is in one of `statuses`, and the
+   * user may verify the document and is not the author.
+   *
+   * @returns the document as stored, with its collaborative state, and its
+   * verification state, both read under the lock.
+   */
+  private static async lockForReview(
+    request: ChangeRequest,
+    user: User,
+    actor: VerificationActor,
+    statuses: ChangeRequestStatus[],
+  ): Promise<{ document: Document; verification: DocumentVerification }> {
+    const document = await this.lockAndReload(request, actor, {
+      includeState: true,
+    });
+    const verification = await DocumentVerification.findOrBuildForDocument(
+      document,
+      { transaction: actor.transaction },
+    );
+
+    if (!(await VerificationRules.isEligible(document))) {
+      throw ValidationError(
+        "This document can no longer receive change requests",
+      );
+    }
+    if (!statuses.includes(request.status)) {
+      throw ValidationError("This request can no longer be reviewed");
+    }
+    if (
+      request.authorUserId === user.id ||
+      !(await VerificationRules.canVerify(user, verification))
+    ) {
+      throw AuthorizationError(
+        "Only an owner who did not propose it can review this request",
+      );
+    }
+
+    return { document, verification };
+  }
+
+  /** Moves a request to Needs Rebase, because its document changed. */
+  private static async markNeedsRebase(
+    request: ChangeRequest,
+    document: Document,
+    actor: VerificationActor,
+  ) {
+    request.status = ChangeRequestStatus.NeedsRebase;
+    request.statusChangedAt = new Date();
+    await request.save({ transaction: actor.transaction });
+    await this.emit("changeRequests.needs_rebase", request, document, actor);
   }
 
   private static assertAuthor(request: ChangeRequest, user: User) {
