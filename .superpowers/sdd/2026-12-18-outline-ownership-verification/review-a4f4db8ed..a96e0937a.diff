@@ -1,0 +1,235 @@
+# Review package: a4f4db8ed..HEAD
+
+## Commits
+commit a96e0937abe3940d9c790ab3ca703211797f4ccd
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 14:47:19 2026 +0100
+
+    feat(verification): declare verification events and deliver them to webhooks
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ .../client/components/WebhookSubscriptionForm.tsx  |  5 +++
+ .../server/tasks/DeliverWebhookTask.test.ts        | 46 ++++++++++++++++++++++
+ .../webhooks/server/tasks/DeliverWebhookTask.ts    |  5 +++
+ server/types.ts                                    | 18 +++++++++
+ 4 files changed, 74 insertions(+)
+
+## Diff
+diff --git a/plugins/webhooks/client/components/WebhookSubscriptionForm.tsx b/plugins/webhooks/client/components/WebhookSubscriptionForm.tsx
+index e10ad4943..13a8857ec 100644
+--- a/plugins/webhooks/client/components/WebhookSubscriptionForm.tsx
++++ b/plugins/webhooks/client/components/WebhookSubscriptionForm.tsx
+@@ -38,20 +38,25 @@ const WEBHOOK_EVENTS = {
+     "documents.publish",
+     "documents.unpublish",
+     "documents.delete",
+     "documents.permanent_delete",
+     "documents.archive",
+     "documents.unarchive",
+     "documents.restore",
+     "documents.move",
+     "documents.update",
+     "documents.title_change",
++    "documents.verify",
++    "documents.unverify",
++    "documents.outdate",
++    "documents.flag",
++    "documents.owner_change",
+     "documents.add_user",
+     "documents.remove_user",
+     "documents.add_group",
+     "documents.remove_group",
+   ],
+   collections: [
+     "collections.create",
+     "collections.update",
+     "collections.delete",
+     "collections.add_user",
+diff --git a/plugins/webhooks/server/tasks/DeliverWebhookTask.test.ts b/plugins/webhooks/server/tasks/DeliverWebhookTask.test.ts
+index 1c9565791..c54417792 100644
+--- a/plugins/webhooks/server/tasks/DeliverWebhookTask.test.ts
++++ b/plugins/webhooks/server/tasks/DeliverWebhookTask.test.ts
+@@ -15,20 +15,24 @@ import {
+   buildUser,
+   buildWebhookDelivery,
+   buildWebhookSubscription,
+ } from "@server/test/factories";
+ import type {
+   CommentEvent,
+   DocumentEvent,
+   RevisionEvent,
+   UserEvent,
+ } from "@server/types";
++import {
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
+ import DeliverWebhookTask, {
+   isExpectedNetworkError,
+ } from "./DeliverWebhookTask";
+ 
+ const ip = "127.0.0.1";
+ 
+ type CapturedRequest = {
+   request: StrictRequest<DefaultBodyType>;
+   body: string;
+ };
+@@ -42,20 +46,62 @@ const captureWebhook = (
+     http.post(url, async ({ request }) => {
+       const cloned = request.clone();
+       captured.push({ request, body: await cloned.text() });
+       return response();
+     })
+   );
+   return captured;
+ };
+ 
+ describe("DeliverWebhookTask", () => {
++  it("delivers documents.flag to a subscription for documents.flag", async () => {
++    const user = await buildUser();
++    const collection = await buildCollection({
++      teamId: user.teamId,
++      userId: user.id,
++    });
++    const document = await buildDocument({
++      teamId: user.teamId,
++      userId: user.id,
++      collectionId: collection.id,
++    });
++    const subscription = await buildWebhookSubscription({
++      teamId: user.teamId,
++      createdById: user.id,
++      url: "http://example.com",
++      events: ["documents.flag"],
++    });
++    const captured = captureWebhook("http://example.com");
++    const event: DocumentEvent = {
++      name: "documents.flag",
++      documentId: document.id,
++      collectionId: collection.id,
++      teamId: user.teamId,
++      actorId: user.id,
++      ip,
++      data: {
++        status: VerificationStatus.Outdated,
++        reasonKind: OutdatedReasonKind.Flag,
++      },
++    };
++
++    await new DeliverWebhookTask().perform({
++      subscriptionId: subscription.id,
++      event,
++    });
++
++    expect(captured.length).toBe(1);
++    const payload = JSON.parse(captured[0].body);
++    expect(payload.event).toBe("documents.flag");
++    expect(payload.payload.model.id).toBe(document.id);
++  });
++
+   it("should not deliver events in a personal collection", async () => {
+     const owner = await buildUser();
+     const subscription = await buildWebhookSubscription({
+       teamId: owner.teamId,
+       createdById: owner.id,
+       url: "http://example.com",
+       events: ["*"],
+     });
+     const previous = await buildCollection({
+       teamId: owner.teamId,
+diff --git a/plugins/webhooks/server/tasks/DeliverWebhookTask.ts b/plugins/webhooks/server/tasks/DeliverWebhookTask.ts
+index 007c32466..2072774bc 100644
+--- a/plugins/webhooks/server/tasks/DeliverWebhookTask.ts
++++ b/plugins/webhooks/server/tasks/DeliverWebhookTask.ts
+@@ -201,20 +201,25 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
+       case "documents.publish":
+       case "documents.unpublish":
+       case "documents.delete":
+       case "documents.permanent_delete":
+       case "documents.archive":
+       case "documents.unarchive":
+       case "documents.restore":
+       case "documents.move":
+       case "documents.update":
+       case "documents.title_change":
++      case "documents.verify":
++      case "documents.unverify":
++      case "documents.outdate":
++      case "documents.flag":
++      case "documents.owner_change":
+         await this.handleDocumentEvent(subscription, event);
+         return;
+       case "documents.add_user":
+       case "documents.remove_user":
+         await this.handleDocumentUserEvent(subscription, event);
+         return;
+       case "documents.add_group":
+       case "documents.remove_group":
+         await this.handleDocumentGroupEvent(subscription, event);
+         return;
+diff --git a/server/types.ts b/server/types.ts
+index 207ace772..8a8c36400 100644
+--- a/server/types.ts
++++ b/server/types.ts
+@@ -7,20 +7,24 @@ import type {
+   CollectionSort,
+   NavigationNode,
+   Client,
+   CollectionPermission,
+   JSONValue,
+   MentionType,
+   UnfurlResourceType,
+   ProsemirrorData,
+   UnfurlResponse,
+ } from "@shared/types";
++import type {
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
+ import type { BaseSchema } from "@server/routes/api/schema";
+ import type { AccountProvisionerResult } from "./commands/accountProvisioner";
+ import type { OAuthIntent, OAuthState } from "./utils/oauthState";
+ import type {
+   AccessRequest,
+   ApiKey,
+   Attachment,
+   AuthenticationProvider,
+   FileOperation,
+   Revision,
+@@ -256,20 +260,34 @@ export type DocumentEvent = BaseEvent<Document> &
+           /** The latest collaborator sequence included in the persisted snapshot. */
+           collaborators?: number;
+         };
+       }
+     | {
+         name: "documents.title_change";
+         documentId: string;
+         collectionId: string;
+         createdAt: string;
+       }
++    | {
++        name:
++          | "documents.verify"
++          | "documents.unverify"
++          | "documents.outdate"
++          | "documents.flag"
++          | "documents.owner_change";
++        documentId: string;
++        collectionId: string;
++        data: {
++          status: VerificationStatus;
++          reasonKind?: OutdatedReasonKind;
++        };
++      }
+     | DocumentMovedEvent
+     | AccessRequestEvent
+   );
+ 
+ export type TemplateEvent = BaseEvent<Document> & {
+   name:
+     | "templates.create"
+     | "templates.update"
+     | "templates.delete"
+     | "templates.restore";

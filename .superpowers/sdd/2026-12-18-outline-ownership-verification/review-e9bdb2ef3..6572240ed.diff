@@ -1,0 +1,816 @@
+# Review package: e9bdb2ef3..HEAD
+
+## Commits
+commit 6572240ed650f5874df2d2836fb71e39b1ac5902
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:09:54 2026 +0100
+
+    fix(verification): import OutdatedReasonKind as a type
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+commit d01f1ccd6eacd9dd6f01da2d7963ec233aaaa616
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:09:54 2026 +0100
+
+    feat(verification): let assigners clear the owner and Backup Owner
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+commit 8bd136b90e117f72945424d1e7ed4e515329cb2b
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:09:08 2026 +0100
+
+    feat(verification): show verification badge and popover
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ app/components/Verification/VerificationBadge.tsx  | 118 ++++++++
+ .../Verification/VerificationPopover.tsx           | 336 +++++++++++++++++++++
+ .../Verification/useVerification.test.ts           | 135 +++++++++
+ app/components/Verification/useVerification.ts     |  87 ++++++
+ app/scenes/Document/components/Editor.tsx          |   4 +
+ server/models/DocumentVerification.ts              |   2 +-
+ 6 files changed, 681 insertions(+), 1 deletion(-)
+
+## Diff
+diff --git a/app/components/Verification/VerificationBadge.tsx b/app/components/Verification/VerificationBadge.tsx
+new file mode 100644
+index 000000000..1b3314af8
+--- /dev/null
++++ b/app/components/Verification/VerificationBadge.tsx
+@@ -0,0 +1,118 @@
++import { observer } from "mobx-react";
++import * as React from "react";
++import { useTranslation } from "react-i18next";
++import styled from "styled-components";
++import { s } from "@shared/styles";
++import { VerificationStatus } from "plugins/verification/shared/types";
++import type Document from "~/models/Document";
++import {
++  Popover,
++  PopoverContent,
++  PopoverTrigger,
++} from "~/components/primitives/Popover";
++import { useVerification } from "./useVerification";
++import { VerificationPopover } from "./VerificationPopover";
++
++interface Props {
++  /** The document to show verification status for. */
++  document: Pick<Document, "id" | "updatedAt">;
++}
++
++/**
++ * A status pill next to the document meta line. Clicking it opens a popover
++ * with details and actions. Renders nothing for documents that cannot be
++ * verified.
++ *
++ * @param props the component props.
++ * @returns the badge, or null when the document is not eligible.
++ */
++export const VerificationBadge = observer(function VerificationBadge({
++  document,
++}: Props) {
++  const { t } = useTranslation();
++  const { info, perform } = useVerification(document);
++  const [open, setOpen] = React.useState(false);
++
++  const handleClose = React.useCallback(() => setOpen(false), []);
++
++  if (!info || !info.eligible) {
++    return null;
++  }
++
++  const label =
++    info.status === VerificationStatus.Verified
++      ? t("Verified")
++      : info.status === VerificationStatus.Outdated
++        ? t("Outdated")
++        : t("Unverified");
++
++  return (
++    <Wrapper>
++      <Popover open={open} onOpenChange={setOpen}>
++        <PopoverTrigger>
++          <Pill
++            $status={info.status}
++            aria-label={t("Verification status: {{ status }}", {
++              status: label,
++            })}
++          >
++            {label}
++          </Pill>
++        </PopoverTrigger>
++        <PopoverContent
++          width={340}
++          aria-label={t("Verification details")}
++          align="start"
++        >
++          <VerificationPopover
++            info={info}
++            perform={perform}
++            onDone={handleClose}
++          />
++        </PopoverContent>
++      </Popover>
++      <Owner>
++        {info.owner
++          ? `· ${t("Owner: {{ name }}", { name: info.owner.name })}`
++          : `· ${t("No owner")}`}
++      </Owner>
++    </Wrapper>
++  );
++});
++
++const Wrapper = styled.div`
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  margin: -12px 0 12px;
++  font-size: 14px;
++  color: ${s("textTertiary")};
++`;
++
++const Pill = styled.button<{ $status: VerificationStatus }>`
++  border: 0;
++  margin: 0;
++  padding: 1px 8px;
++  border-radius: 10px;
++  font-size: 12px;
++  font-weight: 500;
++  line-height: 18px;
++  cursor: var(--pointer);
++
++  background: ${(props) =>
++    props.$status === VerificationStatus.Verified
++      ? props.theme.success
++      : props.$status === VerificationStatus.Outdated
++        ? props.theme.danger
++        : props.theme.divider};
++  color: ${(props) =>
++    props.$status === VerificationStatus.Verified
++      ? "#06301b"
++      : props.$status === VerificationStatus.Outdated
++        ? "#ffffff"
++        : props.theme.textSecondary};
++`;
++
++const Owner = styled.span`
++  white-space: nowrap;
++`;
+diff --git a/app/components/Verification/VerificationPopover.tsx b/app/components/Verification/VerificationPopover.tsx
+new file mode 100644
+index 000000000..6577843b3
+--- /dev/null
++++ b/app/components/Verification/VerificationPopover.tsx
+@@ -0,0 +1,336 @@
++import { observer } from "mobx-react";
++import * as React from "react";
++import { useTranslation } from "react-i18next";
++import styled from "styled-components";
++import { toast } from "sonner";
++import { s } from "@shared/styles";
++import {
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
++import type { VerificationInfo } from "plugins/verification/shared/types";
++import Button from "~/components/Button";
++import Flex from "~/components/Flex";
++import Input from "~/components/Input";
++import type { Option } from "~/components/InputSelect";
++import { InputSelect } from "~/components/InputSelect";
++import Text from "~/components/Text";
++import Time from "~/components/Time";
++import useStores from "~/hooks/useStores";
++import type { VerificationRoute } from "./useVerification";
++
++/** Select value meaning "nobody"; Radix selects cannot use an empty string. */
++const NONE = "__none__";
++
++interface Props {
++  /** The verification info to display. */
++  info: VerificationInfo;
++  /** Performs an action and replaces the info with the response. */
++  perform: (
++    route: VerificationRoute,
++    body: Record<string, unknown>
++  ) => Promise<void>;
++  /** Called after an action that should close the popover. */
++  onDone: () => void;
++}
++
++/**
++ * The contents of the verification popover: details of the current state and
++ * the actions the viewer is allowed to take.
++ *
++ * @param props the component props.
++ * @returns the popover body.
++ */
++export const VerificationPopover = observer(function VerificationPopover({
++  info,
++  perform,
++  onDone,
++}: Props) {
++  const { t } = useTranslation();
++  const { abilities } = info;
++  const [flagging, setFlagging] = React.useState(false);
++  const [reason, setReason] = React.useState("");
++  const [busy, setBusy] = React.useState(false);
++
++  const run = React.useCallback(
++    async (
++      route: VerificationRoute,
++      body: Record<string, unknown>,
++      close = true
++    ) => {
++      setBusy(true);
++      try {
++        await perform(route, body);
++        if (close) {
++          onDone();
++        }
++      } catch (err) {
++        toast.error(err instanceof Error ? err.message : t("Request failed"));
++      } finally {
++        setBusy(false);
++      }
++    },
++    [perform, onDone, t]
++  );
++
++  const handleVerify = React.useCallback(() => run("verify", {}), [run]);
++  const handleClaim = React.useCallback(() => run("claim", {}), [run]);
++  const handleStartFlag = React.useCallback(() => setFlagging(true), []);
++  const handleCancelFlag = React.useCallback(() => {
++    setFlagging(false);
++    setReason("");
++  }, []);
++  const handleReasonChange = React.useCallback(
++    (ev: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
++      setReason(ev.target.value),
++    []
++  );
++  const handleSubmitFlag = React.useCallback(
++    (ev: React.FormEvent) => {
++      ev.preventDefault();
++      if (!reason.trim()) {
++        return;
++      }
++      void run("flag", { reason: reason.trim() });
++    },
++    [reason, run]
++  );
++
++  return (
++    <Flex column gap={12} role="group" aria-label={t("Verification details")}>
++      <Details>
++        <StatusText info={info} />
++        {info.validUntil && info.status === VerificationStatus.Verified ? (
++          <Text as="p" type="secondary" size="small">
++            {t("Valid until")} <Time dateTime={info.validUntil} />
++          </Text>
++        ) : null}
++        <Text as="p" type="secondary" size="small">
++          {info.owner
++            ? t("Owner: {{ name }}", { name: info.owner.name })
++            : t("No owner")}
++        </Text>
++        {info.backupOwner ? (
++          <Text as="p" type="secondary" size="small">
++            {t("Backup Owner: {{ name }}", { name: info.backupOwner.name })}
++          </Text>
++        ) : null}
++      </Details>
++
++      {flagging ? (
++        <form onSubmit={handleSubmitFlag} aria-label={t("Flag as outdated")}>
++          <Input
++            type="textarea"
++            label={t("Reason")}
++            value={reason}
++            onChange={handleReasonChange}
++            rows={3}
++            autoFocus
++            required
++          />
++          <Flex gap={8} justify="flex-end">
++            <Button type="button" neutral onClick={handleCancelFlag}>
++              {t("Cancel")}
++            </Button>
++            <Button type="submit" danger disabled={busy || !reason.trim()}>
++              {t("Flag as outdated")}
++            </Button>
++          </Flex>
++        </form>
++      ) : (
++        <Flex gap={8} wrap>
++          {abilities.verify ? (
++            <Button onClick={handleVerify} disabled={busy}>
++              {t("Verify")}
++            </Button>
++          ) : null}
++          {abilities.claim ? (
++            <Button neutral onClick={handleClaim} disabled={busy}>
++              {t("Claim")}
++            </Button>
++          ) : null}
++          {abilities.flag ? (
++            <Button neutral onClick={handleStartFlag} disabled={busy}>
++              {t("Flag as outdated")}
++            </Button>
++          ) : null}
++        </Flex>
++      )}
++
++      {abilities.assign && !flagging ? (
++        <AssignSection info={info} run={run} busy={busy} />
++      ) : null}
++    </Flex>
++  );
++});
++
++const StatusText = ({ info }: { info: VerificationInfo }) => {
++  const { t } = useTranslation();
++
++  if (info.status === VerificationStatus.Verified) {
++    return (
++      <Text as="p" size="small">
++        {info.verifiedBy
++          ? t("Verified by {{ name }}", { name: info.verifiedBy.name })
++          : t("Verified")}
++        {info.verifiedAt ? (
++          <>
++            {" "}
++            <Time dateTime={info.verifiedAt} addSuffix />
++          </>
++        ) : null}
++      </Text>
++    );
++  }
++
++  if (info.status === VerificationStatus.Outdated) {
++    const reason = info.outdatedReason;
++    if (reason?.kind === OutdatedReasonKind.Flag) {
++      return (
++        <Text as="p" size="small">
++          {reason.by
++            ? t("Flagged as outdated by {{ name }}", { name: reason.by.name })
++            : t("Flagged as outdated")}
++          {reason.text ? `: ${reason.text}` : ""}
++        </Text>
++      );
++    }
++    if (reason?.kind === OutdatedReasonKind.Expired) {
++      return (
++        <Text as="p" size="small">
++          {t("Its verification period ran out.")}
++        </Text>
++      );
++    }
++    return (
++      <Text as="p" size="small">
++        {t("This document is outdated.")}
++      </Text>
++    );
++  }
++
++  return (
++    <Text as="p" size="small">
++      {t("This document has not been verified.")}
++    </Text>
++  );
++};
++
++interface AssignProps {
++  info: VerificationInfo;
++  run: (
++    route: VerificationRoute,
++    body: Record<string, unknown>,
++    close?: boolean
++  ) => Promise<void>;
++  busy: boolean;
++}
++
++const AssignSection = observer(function AssignSection({
++  info,
++  run,
++  busy,
++}: AssignProps) {
++  const { t } = useTranslation();
++  const { users, groups } = useStores();
++
++  React.useEffect(() => {
++    void users.fetchPage({ limit: 100 });
++    void groups.fetchPage({ limit: 100 });
++  }, [users, groups]);
++
++  const ownerOptions = React.useMemo<Option[]>(
++    () => [
++      { type: "item", label: t("No owner"), value: NONE },
++      { type: "separator" },
++      { type: "heading", label: t("People") },
++      ...users.activeOrInvited.map((user): Option => ({
++        type: "item",
++        label: user.name,
++        value: `user:${user.id}`,
++      })),
++      { type: "heading", label: t("Groups") },
++      ...groups.orderedData.map((group): Option => ({
++        type: "item",
++        label: group.name,
++        value: `group:${group.id}`,
++      })),
++    ],
++    [t, users.activeOrInvited, groups.orderedData]
++  );
++
++  const backupOptions = React.useMemo<Option[]>(
++    () =>
++      groups.orderedData.map((group): Option => ({
++        type: "item",
++        label: group.name,
++        value: group.id,
++      })),
++    [groups.orderedData]
++  );
++
++  const handleOwnerChange = React.useCallback(
++    (value: string) => {
++      if (value === NONE) {
++        void run("assign", { ownerUserId: null, ownerGroupId: null }, false);
++        return;
++      }
++
++      const [kind, id] = value.split(":");
++      void run(
++        "assign",
++        kind === "group"
++          ? { ownerGroupId: id, ownerUserId: null }
++          : { ownerUserId: id, ownerGroupId: null },
++        false
++      );
++    },
++    [run]
++  );
++
++  const handleBackupChange = React.useCallback(
++    (value: string) => {
++      void run(
++        "assign",
++        { backupGroupId: value === NONE ? null : value },
++        false
++      );
++    },
++    [run]
++  );
++
++  const ownerValue = info.owner ? `${info.owner.type}:${info.owner.id}` : NONE;
++
++  return (
++    <Assign>
++      <InputSelect
++        label={t("Owner")}
++        options={ownerOptions}
++        value={ownerValue}
++        onChange={handleOwnerChange}
++        disabled={busy}
++      />
++      <InputSelect
++        label={t("Backup Owner")}
++        options={backupOptions}
++        value={info.backupOwner?.id ?? NONE}
++        onChange={handleBackupChange}
++        disabled={busy}
++      />
++    </Assign>
++  );
++});
++
++const Details = styled.div`
++  & > p {
++    margin: 0 0 4px;
++  }
++`;
++
++const Assign = styled.div`
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  padding-top: 12px;
++  border-top: 1px solid ${s("divider")};
++`;
+diff --git a/app/components/Verification/useVerification.test.ts b/app/components/Verification/useVerification.test.ts
+new file mode 100644
+index 000000000..7a9890002
+--- /dev/null
++++ b/app/components/Verification/useVerification.test.ts
+@@ -0,0 +1,135 @@
++import * as React from "react";
++import { act } from "react";
++import { createRoot } from "react-dom/client";
++import type {
++  VerificationInfo,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
++import type Document from "~/models/Document";
++import { client } from "~/utils/ApiClient";
++import { useVerification } from "./useVerification";
++
++vi.mock("~/utils/ApiClient", () => ({
++  client: { post: vi.fn() },
++}));
++
++const post = vi.mocked(client.post);
++
++function makeInfo(status: string): VerificationInfo {
++  return {
++    documentId: "doc-1",
++    eligible: true,
++    status: status as VerificationStatus,
++    owner: null,
++    backupOwner: null,
++    verifiedAt: null,
++    verifiedBy: null,
++    validUntil: null,
++    outdatedAt: null,
++    outdatedReason: null,
++    periodMonths: 6,
++    periodOverrideMonths: null,
++    abilities: {
++      verify: true,
++      flag: true,
++      assign: false,
++      claim: false,
++      setPeriod: false,
++    },
++  };
++}
++
++function fakeDocument(id: string, updatedAt: string): Document {
++  const doc: Pick<Document, "id" | "updatedAt"> = { id, updatedAt };
++  return doc as Document;
++}
++
++type HookResult = ReturnType<typeof useVerification>;
++
++function renderHook() {
++  const result: { current: HookResult | undefined } = { current: undefined };
++
++  function Harness({ document }: { document: Document }) {
++    result.current = useVerification(document);
++    return null;
++  }
++
++  const container = window.document.createElement("div");
++  const root = createRoot(container);
++  const render = (document: Document) =>
++    act(async () => {
++      root.render(React.createElement(Harness, { document }));
++    });
++
++  return { result, render, unmount: () => act(async () => root.unmount()) };
++}
++
++describe("useVerification", () => {
++  beforeEach(() => {
++    vi.useFakeTimers();
++    post.mockReset();
++    post.mockResolvedValue({ data: makeInfo("unverified") });
++  });
++
++  afterEach(() => {
++    vi.useRealTimers();
++  });
++
++  it("loads the info for the document", async () => {
++    const hook = renderHook();
++    await hook.render(fakeDocument("doc-1", "2026-01-01"));
++
++    expect(post).toHaveBeenCalledWith("/verifications.info", {
++      documentId: "doc-1",
++    });
++    expect(hook.result.current?.info?.status).toBe("unverified");
++    await hook.unmount();
++  });
++
++  it("refetches after updatedAt changes, waiting two seconds", async () => {
++    const hook = renderHook();
++    await hook.render(fakeDocument("doc-1", "2026-01-01"));
++    expect(post).toHaveBeenCalledTimes(1);
++
++    await hook.render(fakeDocument("doc-1", "2026-01-02"));
++    expect(post).toHaveBeenCalledTimes(1);
++
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(1900);
++    });
++    expect(post).toHaveBeenCalledTimes(1);
++
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(200);
++    });
++    expect(post).toHaveBeenCalledTimes(2);
++    await hook.unmount();
++  });
++
++  it("refetches immediately when the document id changes", async () => {
++    const hook = renderHook();
++    await hook.render(fakeDocument("doc-1", "2026-01-01"));
++    await hook.render(fakeDocument("doc-2", "2026-01-01"));
++
++    expect(post).toHaveBeenLastCalledWith("/verifications.info", {
++      documentId: "doc-2",
++    });
++    await hook.unmount();
++  });
++
++  it("replaces info with the response of perform", async () => {
++    const hook = renderHook();
++    await hook.render(fakeDocument("doc-1", "2026-01-01"));
++
++    post.mockResolvedValueOnce({ data: makeInfo("verified") });
++    await act(async () => {
++      await hook.result.current?.perform("verify", {});
++    });
++
++    expect(post).toHaveBeenLastCalledWith("/verifications.verify", {
++      documentId: "doc-1",
++    });
++    expect(hook.result.current?.info?.status).toBe("verified");
++    await hook.unmount();
++  });
++});
+diff --git a/app/components/Verification/useVerification.ts b/app/components/Verification/useVerification.ts
+new file mode 100644
+index 000000000..28f6a8110
+--- /dev/null
++++ b/app/components/Verification/useVerification.ts
+@@ -0,0 +1,87 @@
++import * as React from "react";
++import type { VerificationInfo } from "plugins/verification/shared/types";
++import type Document from "~/models/Document";
++import { client } from "~/utils/ApiClient";
++
++/** The actions that can be performed on a document's verification. */
++export type VerificationRoute =
++  | "verify"
++  | "flag"
++  | "assign"
++  | "claim"
++  | "setPeriod";
++
++/** How long to wait after an edit so the server processor can run first. */
++const REFETCH_DELAY_MS = 2000;
++
++/**
++ * Loads the verification info of a document and keeps it fresh.
++ *
++ * @param document the document to load verification info for.
++ * @returns the info (undefined until loaded), a refresh function and a function to perform an action.
++ */
++export function useVerification(document: Pick<Document, "id" | "updatedAt">): {
++  info: VerificationInfo | undefined;
++  refresh: () => Promise<void>;
++  perform: (
++    route: VerificationRoute,
++    body: Record<string, unknown>
++  ) => Promise<void>;
++} {
++  const documentId = document.id;
++  const updatedAt = document.updatedAt;
++  const [state, setState] = React.useState<{
++    documentId: string;
++    info: VerificationInfo;
++  }>();
++  const previous = React.useRef<{ id: string; updatedAt: string }>(undefined);
++
++  const refresh = React.useCallback(async () => {
++    try {
++      const res = await client.post<{ data: VerificationInfo }>(
++        "/verifications.info",
++        {
++          documentId,
++        }
++      );
++      setState({ documentId, info: res.data });
++    } catch {
++      // The badge is optional; leave the previous state in place.
++    }
++  }, [documentId]);
++
++  const perform = React.useCallback(
++    async (route: VerificationRoute, body: Record<string, unknown>) => {
++      const res = await client.post<{ data: VerificationInfo }>(
++        `/verifications.${route}`,
++        { documentId, ...body }
++      );
++      setState({ documentId, info: res.data });
++    },
++    [documentId]
++  );
++
++  React.useEffect(() => {
++    const last = previous.current;
++    previous.current = { id: documentId, updatedAt };
++
++    if (last && last.id === documentId && last.updatedAt === updatedAt) {
++      return;
++    }
++
++    // Wait only when the same document was edited, not on first load or navigation.
++    if (!last || last.id !== documentId) {
++      void refresh();
++      return;
++    }
++
++    const timer = setTimeout(() => void refresh(), REFETCH_DELAY_MS);
++    return () => clearTimeout(timer);
++  }, [documentId, updatedAt, refresh]);
++
++  return {
++    info: state?.documentId === documentId ? state.info : undefined,
++    refresh,
++    perform,
++  };
++}
+diff --git a/app/scenes/Document/components/Editor.tsx b/app/scenes/Document/components/Editor.tsx
+index 453e305fa..228ae3f5d 100644
+--- a/app/scenes/Document/components/Editor.tsx
++++ b/app/scenes/Document/components/Editor.tsx
+@@ -16,20 +16,21 @@ import type Template from "~/models/Template";
+ import type { RefHandle } from "~/components/ContentEditable";
+ import { useDocumentContext } from "~/components/DocumentContext";
+ import type { Props as EditorProps } from "~/components/Editor";
+ import Editor from "~/components/Editor";
+ import { useSplitView } from "~/components/SplitView/context";
+ import type { Editor as SharedEditor } from "~/editor";
+ import Flex from "~/components/Flex";
+ import { headerMetaStyles } from "~/components/HeaderMeta";
+ import PlaceholderDocument from "~/components/PlaceholderDocument";
+ import Time from "~/components/Time";
++import { VerificationBadge } from "~/components/Verification/VerificationBadge";
+ import { withUIExtensions } from "~/editor/extensions";
+ import useCurrentTeam from "~/hooks/useCurrentTeam";
+ import useCurrentUser from "~/hooks/useCurrentUser";
+ import { useFocusedComment } from "~/hooks/useFocusedComment";
+ import { useLocationSidebarContext } from "~/hooks/useLocationSidebarContext";
+ import usePolicy from "~/hooks/usePolicy";
+ import useQuery from "~/hooks/useQuery";
+ import useStores from "~/hooks/useStores";
+ import {
+   documentHistoryPath,
+@@ -250,20 +251,23 @@ function DocumentEditor(props: Props) {
+           to={{
+             pathname:
+               match.path === matchDocumentHistory
+                 ? documentPath(document as Document)
+                 : documentHistoryPath(document as Document),
+             state: { sidebarContext },
+           }}
+           rtl={direction === "rtl"}
+         />
+       ) : null}
++      {!shareId && !rest.template ? (
++        <VerificationBadge document={document as Document} />
++      ) : null}
+       {/* The editor core loads lazily and can suspend after the title and
+           meta above have mounted. A nested boundary prevents that suspension
+           from hiding mounted content, which would detach refs mid-commit. */}
+       <React.Suspense fallback={<PlaceholderDocument />}>
+         <EditorComponent
+           ref={mergeRefs([ref, editorRef, handleRefChanged])}
+           lang={getLangFor(document.language)}
+           placeholder={t("Type '/' to insert, or start writing…")}
+           scrollTo={decodeURIComponentSafe(location.hash)}
+           readOnly={readOnly}
+diff --git a/server/models/DocumentVerification.ts b/server/models/DocumentVerification.ts
+index 2391137e3..26a0b317f 100644
+--- a/server/models/DocumentVerification.ts
++++ b/server/models/DocumentVerification.ts
+@@ -9,23 +9,23 @@ import {
+   Column,
+   DataType,
+   Default,
+   ForeignKey,
+   Length,
+   Table,
+ } from "sequelize-typescript";
+ import {
+   MaxVerificationPeriodMonths,
+   MinVerificationPeriodMonths,
+-  OutdatedReasonKind,
+   VerificationStatus,
+ } from "plugins/verification/shared/types";
++import type { OutdatedReasonKind } from "plugins/verification/shared/types";
+ import { ValidationError } from "@server/errors";
+ import Document from "./Document";
+ import Group from "./Group";
+ import Team from "./Team";
+ import User from "./User";
+ import IdModel from "./base/IdModel";
+ 
+ /**
+  * Ownership and verification state for a document. Rows are created lazily on
+  * the first write, a document without a row is unowned and unverified.

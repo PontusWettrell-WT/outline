@@ -1,0 +1,1767 @@
+# Review package: a96e0937a..HEAD
+
+## Commits
+commit 72f2e6d117735e7027f9ee92d182dcc5600c6038
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 14:56:46 2026 +0100
+
+    feat(verification): add verification API
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+## Files changed
+ plugins/verification/server/VerificationService.ts | 486 ++++++++++++++
+ plugins/verification/server/api/schema.ts          | 100 +++
+ .../verification/server/api/verifications.test.ts  | 708 +++++++++++++++++++++
+ plugins/verification/server/api/verifications.ts   | 260 ++++++++
+ plugins/verification/server/index.ts               |  12 +
+ plugins/verification/server/policies.ts            |  19 +
+ .../verification/server/presenters/verification.ts | 118 ++++
+ 7 files changed, 1703 insertions(+)
+
+## Diff
+diff --git a/plugins/verification/server/VerificationService.ts b/plugins/verification/server/VerificationService.ts
+new file mode 100644
+index 000000000..720608a9d
+--- /dev/null
++++ b/plugins/verification/server/VerificationService.ts
+@@ -0,0 +1,486 @@
++import { Op } from "sequelize";
++import type { Transaction } from "sequelize";
++import { AuthorizationError, ValidationError } from "@server/errors";
++import {
++  Document,
++  DocumentVerification,
++  Event,
++  Group,
++  GroupUser,
++  User,
++  VerificationPeriod,
++} from "@server/models";
++import { sequelize } from "@server/storage/database";
++import type { APIContext, AuthenticationType } from "@server/types";
++import {
++  DefaultVerificationPeriodMonths,
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "../shared/types";
++import { VerificationRules } from "./VerificationRules";
++
++/** Who is making a verification change, and the transaction to make it in. */
++export interface VerificationActor {
++  /** The user making the change, or null when the system makes it. */
++  actorId: string | null;
++  /** The workspace the change happens in. */
++  teamId: string;
++  /** The IP address of the request, if any. */
++  ip?: string | null;
++  /** How the actor authenticated, if through a request. */
++  authType?: AuthenticationType | null;
++  /** The transaction to write in. */
++  transaction: Transaction;
++}
++
++/** The owners to change, undefined keeps a field and null clears it. */
++export interface VerificationOwnerChanges {
++  ownerUserId?: string | null;
++  ownerGroupId?: string | null;
++  backupGroupId?: string | null;
++}
++
++/** A stored period override, and the period in effect at that level. */
++export interface VerificationPeriodSetting {
++  months: number | null;
++  effective: number;
++}
++
++type VerificationEventName =
++  | "documents.verify"
++  | "documents.unverify"
++  | "documents.outdate"
++  | "documents.flag"
++  | "documents.owner_change";
++
++/** State transitions for document ownership and verification. */
++export class VerificationService {
++  /**
++   * Builds actor information from an authenticated API request.
++   *
++   * @param ctx the API context, which must have a transaction.
++   * @returns the actor information.
++   */
++  static actorFromContext(ctx: APIContext): VerificationActor {
++    const { user, type } = ctx.state.auth;
++    return {
++      actorId: user.id,
++      teamId: user.teamId,
++      ip: ctx.request.ip,
++      authType: type ?? null,
++      transaction: ctx.state.transaction,
++    };
++  }
++
++  /**
++   * Locks the document row and finds or builds its verification state, so
++   * that concurrent writes to the same document run one after the other.
++   *
++   * @param document the document to lock.
++   * @param transaction the transaction to hold the lock in.
++   * @returns the verification state, unsaved when the document has none yet.
++   */
++  static async lockForDocument(
++    document: Document,
++    transaction: Transaction
++  ): Promise<DocumentVerification> {
++    await this.lockRow("documents", document.id, transaction);
++    return DocumentVerification.findOrBuildForDocument(document, {
++      transaction,
++    });
++  }
++
++  /**
++   * Marks a document as Verified by a person. The content hash is taken from
++   * the document as stored, so a later edit can be detected.
++   *
++   * @param verification the locked verification state.
++   * @param document the document.
++   * @param user the person verifying.
++   * @param actor the actor information.
++   * @throws AuthorizationError if the user may not verify the document.
++   */
++  static async verify(
++    verification: DocumentVerification,
++    document: Document,
++    user: User,
++    actor: VerificationActor
++  ): Promise<void> {
++    if (!(await VerificationRules.canVerify(user, verification))) {
++      throw AuthorizationError(
++        "Only an owner or Backup Owner can verify this document"
++      );
++    }
++
++    const stored = await Document.findByPk(document.id, {
++      transaction: actor.transaction,
++      rejectOnEmpty: true,
++    });
++
++    verification.status = VerificationStatus.Verified;
++    verification.verifiedAt = new Date();
++    verification.verifiedById = user.id;
++    verification.verifiedHash = VerificationRules.contentHash(stored);
++    this.clearOutdated(verification);
++    await verification.save({ transaction: actor.transaction });
++
++    await this.emit("documents.verify", verification, document, actor);
++  }
++
++  /**
++   * Flags a document as Outdated with a reason given by a reader.
++   *
++   * @param verification the locked verification state.
++   * @param document the document.
++   * @param user the person flagging.
++   * @param reason the trimmed reason text.
++   * @param actor the actor information.
++   */
++  static async flag(
++    verification: DocumentVerification,
++    document: Document,
++    user: User,
++    reason: string,
++    actor: VerificationActor
++  ): Promise<void> {
++    verification.status = VerificationStatus.Outdated;
++    verification.outdatedAt = new Date();
++    verification.outdatedReasonKind = OutdatedReasonKind.Flag;
++    verification.outdatedReasonText = reason;
++    verification.outdatedById = user.id;
++    await verification.save({ transaction: actor.transaction });
++
++    await this.emit("documents.flag", verification, document, actor, {
++      reasonKind: OutdatedReasonKind.Flag,
++    });
++    await this.emit("documents.outdate", verification, document, actor, {
++      reasonKind: OutdatedReasonKind.Flag,
++    });
++  }
++
++  /**
++   * Changes the owner and Backup Owner of a document. New owners must be able
++   * to edit the document. Removing the owner makes the document Unowned.
++   *
++   * @param verification the locked verification state.
++   * @param document the document.
++   * @param changes the owner fields to change.
++   * @param actor the actor information.
++   * @throws ValidationError if a new owner cannot edit the document.
++   */
++  static async assign(
++    verification: DocumentVerification,
++    document: Document,
++    changes: VerificationOwnerChanges,
++    actor: VerificationActor
++  ): Promise<void> {
++    const wasOwned = verification.isOwned;
++    let ownerUserId = verification.ownerUserId ?? null;
++    let ownerGroupId = verification.ownerGroupId ?? null;
++    let backupGroupId = verification.backupGroupId ?? null;
++
++    if (changes.ownerUserId !== undefined) {
++      ownerUserId = changes.ownerUserId;
++      if (ownerUserId) {
++        ownerGroupId = null;
++      }
++    }
++    if (changes.ownerGroupId !== undefined) {
++      ownerGroupId = changes.ownerGroupId;
++      if (ownerGroupId) {
++        ownerUserId = null;
++      }
++    }
++    if (changes.backupGroupId !== undefined) {
++      backupGroupId = changes.backupGroupId;
++    }
++
++    if (ownerUserId && ownerUserId !== verification.ownerUserId) {
++      const user = await this.findUser(ownerUserId, actor);
++      if (!(await VerificationRules.canEdit(user, document))) {
++        throw ValidationError(
++          "The new owner must be able to edit the document"
++        );
++      }
++    }
++    if (ownerGroupId && ownerGroupId !== verification.ownerGroupId) {
++      const group = await this.findGroup(ownerGroupId, actor);
++      if (!(await VerificationRules.canEdit(group, document))) {
++        throw ValidationError(
++          "The new owner must be able to edit the document"
++        );
++      }
++    }
++    if (backupGroupId && backupGroupId !== verification.backupGroupId) {
++      const group = await this.findGroup(backupGroupId, actor);
++      if (!(await VerificationRules.canEdit(group, document))) {
++        throw ValidationError(
++          "The Backup Owner must be able to edit the document"
++        );
++      }
++    }
++
++    const changed =
++      ownerUserId !== (verification.ownerUserId ?? null) ||
++      ownerGroupId !== (verification.ownerGroupId ?? null) ||
++      backupGroupId !== (verification.backupGroupId ?? null);
++    if (!changed) {
++      return;
++    }
++
++    verification.backupGroupId = backupGroupId;
++    if (wasOwned && !ownerUserId && !ownerGroupId) {
++      await this.applyUnowned(verification, actor, document);
++      return;
++    }
++
++    verification.ownerUserId = ownerUserId;
++    verification.ownerGroupId = ownerGroupId;
++    if (verification.isOwned) {
++      verification.unownedAt = null;
++    }
++    await verification.save({ transaction: actor.transaction });
++
++    await this.emit("documents.owner_change", verification, document, actor);
++  }
++
++  /**
++   * Makes the actor, or a group the actor belongs to, the owner of an Unowned
++   * document.
++   *
++   * @param verification the locked verification state.
++   * @param document the document.
++   * @param user the person claiming.
++   * @param groupId an optional group to claim the document for.
++   * @param actor the actor information.
++   * @throws ValidationError if the document is owned, or the group is not one
++   * the user belongs to that can edit the document.
++   */
++  static async claim(
++    verification: DocumentVerification,
++    document: Document,
++    user: User,
++    groupId: string | undefined,
++    actor: VerificationActor
++  ): Promise<void> {
++    if (verification.isOwned) {
++      throw ValidationError("This document already has an owner");
++    }
++
++    if (groupId) {
++      const group = await this.findGroup(groupId, actor);
++      const membership = await GroupUser.findOne({
++        where: { groupId: group.id, userId: user.id },
++        transaction: actor.transaction,
++      });
++      if (!membership) {
++        throw ValidationError("You can only claim for a group you belong to");
++      }
++      if (!(await VerificationRules.canEdit(group, document))) {
++        throw ValidationError("The group must be able to edit the document");
++      }
++      verification.ownerGroupId = group.id;
++      verification.ownerUserId = null;
++    } else {
++      verification.ownerUserId = user.id;
++      verification.ownerGroupId = null;
++    }
++
++    verification.unownedAt = null;
++    await verification.save({ transaction: actor.transaction });
++
++    await this.emit("documents.owner_change", verification, document, actor);
++  }
++
++  /**
++   * Removes the owner of a document. A Verified document becomes Unverified,
++   * and the time it became Unowned is stored. Emits `documents.owner_change`,
++   * and `documents.unverify` when the status changed.
++   *
++   * @param verification the verification state, locked if from a request.
++   * @param actor the actor information.
++   * @param document the document, loaded when not given.
++   */
++  static async applyUnowned(
++    verification: DocumentVerification,
++    actor: VerificationActor,
++    document?: Document
++  ): Promise<void> {
++    const target =
++      document ??
++      (await Document.findByPk(verification.documentId, {
++        paranoid: false,
++        transaction: actor.transaction,
++        rejectOnEmpty: true,
++      }));
++    const wasVerified = verification.status === VerificationStatus.Verified;
++
++    verification.ownerUserId = null;
++    verification.ownerGroupId = null;
++    verification.unownedAt = new Date();
++    if (wasVerified) {
++      verification.status = VerificationStatus.Unverified;
++    }
++    await verification.save({ transaction: actor.transaction });
++
++    await this.emit("documents.owner_change", verification, target, actor);
++    if (wasVerified) {
++      await this.emit("documents.unverify", verification, target, actor);
++    }
++  }
++
++  /**
++   * Sets or removes the period override of a single document.
++   *
++   * @param verification the locked verification state.
++   * @param months the period in months, or null to remove the override.
++   * @param actor the actor information.
++   */
++  static async setDocumentPeriod(
++    verification: DocumentVerification,
++    months: number | null,
++    actor: VerificationActor
++  ): Promise<void> {
++    verification.periodMonths = months;
++    await verification.save({ transaction: actor.transaction });
++  }
++
++  /**
++   * Sets or removes the period of a collection, or of the workspace when no
++   * collection is given.
++   *
++   * @param collectionId the collection, or null for the workspace.
++   * @param months the period in months, or null to remove it.
++   * @param actor the actor information.
++   * @returns the stored and effective period at that level.
++   */
++  static async setPeriod(
++    collectionId: string | null,
++    months: number | null,
++    actor: VerificationActor
++  ): Promise<VerificationPeriodSetting> {
++    const { transaction } = actor;
++
++    // Lock the parent row so that concurrent writes cannot both insert.
++    if (collectionId) {
++      await this.lockRow("collections", collectionId, transaction);
++    } else {
++      await this.lockRow("teams", actor.teamId, transaction);
++    }
++
++    const existing = await VerificationPeriod.findOne({
++      where: { teamId: actor.teamId, collectionId },
++      transaction,
++    });
++
++    if (months === null) {
++      await existing?.destroy({ transaction });
++    } else if (existing) {
++      existing.months = months;
++      await existing.save({ transaction });
++    } else {
++      await VerificationPeriod.create(
++        { teamId: actor.teamId, collectionId, months },
++        { transaction }
++      );
++    }
++
++    return this.getPeriod(actor.teamId, collectionId, transaction);
++  }
++
++  /**
++   * Reads the stored period of a collection, or of the workspace when no
++   * collection is given, and the period in effect at that level.
++   *
++   * @param teamId the workspace.
++   * @param collectionId the collection, or null for the workspace.
++   * @param transaction an optional transaction to read in.
++   * @returns the stored and effective period.
++   */
++  static async getPeriod(
++    teamId: string,
++    collectionId: string | null,
++    transaction?: Transaction
++  ): Promise<VerificationPeriodSetting> {
++    const periods = await VerificationPeriod.findAll({
++      where: {
++        teamId,
++        collectionId: collectionId ? { [Op.or]: [collectionId, null] } : null,
++      },
++      transaction,
++    });
++    const own = periods.find((p) => p.collectionId === collectionId);
++    const workspace = periods.find((p) => !p.collectionId);
++
++    return {
++      months: own?.months ?? null,
++      effective:
++        own?.months ?? workspace?.months ?? DefaultVerificationPeriodMonths,
++    };
++  }
++
++  private static async lockRow(
++    table: "documents" | "collections" | "teams",
++    id: string,
++    transaction: Transaction
++  ) {
++    await sequelize.query(
++      `SELECT id FROM "${table}" WHERE id = :id FOR UPDATE`,
++      {
++        replacements: { id },
++        transaction,
++      }
++    );
++  }
++
++  private static clearOutdated(verification: DocumentVerification) {
++    verification.outdatedAt = null;
++    verification.outdatedReasonKind = null;
++    verification.outdatedReasonText = null;
++    verification.outdatedById = null;
++  }
++
++  private static async findUser(id: string, actor: VerificationActor) {
++    const user = await User.findOne({
++      where: { id, teamId: actor.teamId },
++      transaction: actor.transaction,
++    });
++    if (!user || user.isSuspended) {
++      throw ValidationError("The user was not found");
++    }
++    return user;
++  }
++
++  private static async findGroup(id: string, actor: VerificationActor) {
++    const group = await Group.findOne({
++      where: { id, teamId: actor.teamId },
++      transaction: actor.transaction,
++    });
++    if (!group) {
++      throw ValidationError("The group was not found");
++    }
++    return group;
++  }
++
++  private static async emit(
++    name: VerificationEventName,
++    verification: DocumentVerification,
++    document: Pick<Document, "id" | "collectionId">,
++    actor: VerificationActor,
++    data: { reasonKind?: OutdatedReasonKind } = {}
++  ) {
++    await Event.create(
++      {
++        name,
++        actorId: actor.actorId,
++        teamId: actor.teamId,
++        ip: actor.ip ?? null,
++        authType: actor.authType ?? null,
++        documentId: document.id,
++        collectionId: document.collectionId,
++        data: { status: verification.status, ...data },
++      },
++      { transaction: actor.transaction }
++    );
++  }
++}
+diff --git a/plugins/verification/server/api/schema.ts b/plugins/verification/server/api/schema.ts
+new file mode 100644
+index 000000000..4a27ba0d0
+--- /dev/null
++++ b/plugins/verification/server/api/schema.ts
+@@ -0,0 +1,100 @@
++import { z } from "zod";
++import { BaseSchema } from "@server/routes/api/schema";
++import {
++  MaxVerificationPeriodMonths,
++  MinVerificationPeriodMonths,
++} from "../../shared/types";
++
++export const VerificationsInfoSchema = BaseSchema.extend({
++  body: z.object({
++    /** The document to read the verification state of. */
++    documentId: z.uuid(),
++  }),
++});
++
++export type VerificationsInfoReq = z.infer<typeof VerificationsInfoSchema>;
++
++export const VerificationsAssignSchema = BaseSchema.extend({
++  body: z
++    .object({
++      /** The document to assign owners on. */
++      documentId: z.uuid(),
++
++      /** The user to make the owner, null removes a user owner. */
++      ownerUserId: z.uuid().nullish(),
++
++      /** The group to make the owner, null removes a group owner. */
++      ownerGroupId: z.uuid().nullish(),
++
++      /** The group to make the Backup Owner, null removes it. */
++      backupGroupId: z.uuid().nullish(),
++    })
++    .refine((body) => !(body.ownerUserId && body.ownerGroupId), {
++      error: "A document can have either a user or a group as owner, not both",
++    }),
++});
++
++export type VerificationsAssignReq = z.infer<typeof VerificationsAssignSchema>;
++
++export const VerificationsClaimSchema = BaseSchema.extend({
++  body: z.object({
++    /** The document to claim. */
++    documentId: z.uuid(),
++
++    /** A group the actor belongs to, to claim the document for. */
++    groupId: z.uuid().optional(),
++  }),
++});
++
++export type VerificationsClaimReq = z.infer<typeof VerificationsClaimSchema>;
++
++export const VerificationsVerifySchema = BaseSchema.extend({
++  body: z.object({
++    /** The document to verify. */
++    documentId: z.uuid(),
++  }),
++});
++
++export type VerificationsVerifyReq = z.infer<typeof VerificationsVerifySchema>;
++
++export const VerificationsFlagSchema = BaseSchema.extend({
++  body: z.object({
++    /** The document to flag as outdated. */
++    documentId: z.uuid(),
++
++    /** Why the document is believed to be wrong. */
++    reason: z
++      .string()
++      .trim()
++      .min(1, { error: "A reason is required" })
++      .max(1000, { error: "The reason must be 1000 characters or less" }),
++  }),
++});
++
++export type VerificationsFlagReq = z.infer<typeof VerificationsFlagSchema>;
++
++export const VerificationsSetPeriodSchema = BaseSchema.extend({
++  body: z
++    .object({
++      /** The document to set the period override on. */
++      documentId: z.uuid().optional(),
++
++      /** The collection to set the period override on. */
++      collectionId: z.uuid().optional(),
++
++      /** The period in whole months, null removes the override. */
++      months: z
++        .number()
++        .int()
++        .min(MinVerificationPeriodMonths)
++        .max(MaxVerificationPeriodMonths)
++        .nullable(),
++    })
++    .refine((body) => !(body.documentId && body.collectionId), {
++      error: "Give either a documentId or a collectionId, not both",
++    }),
++});
++
++export type VerificationsSetPeriodReq = z.infer<
++  typeof VerificationsSetPeriodSchema
++>;
+diff --git a/plugins/verification/server/api/verifications.test.ts b/plugins/verification/server/api/verifications.test.ts
+new file mode 100644
+index 000000000..e3a7b3dfc
+--- /dev/null
++++ b/plugins/verification/server/api/verifications.test.ts
+@@ -0,0 +1,708 @@
++import { CollectionPermission } from "@shared/types";
++import {
++  Document,
++  DocumentVerification,
++  Event,
++  UserMembership,
++  VerificationPeriod,
++} from "@server/models";
++import {
++  buildAdmin,
++  buildCollection,
++  buildDocument,
++  buildDocumentVerification,
++  buildDraftDocument,
++  buildGroup,
++  buildGroupUser,
++  buildTeam,
++  buildUser,
++  buildViewer,
++} from "@server/test/factories";
++import { getTestServer } from "@server/test/support";
++import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
++import { VerificationRules } from "../VerificationRules";
++
++const server = getTestServer();
++
++/**
++ * Builds a team with a shared read-write collection and a published document.
++ *
++ * @returns the team, the creator of the document, the collection and document.
++ */
++async function setup() {
++  const team = await buildTeam();
++  const creator = await buildUser({ teamId: team.id });
++  const collection = await buildCollection({
++    teamId: team.id,
++    userId: creator.id,
++    permission: CollectionPermission.ReadWrite,
++  });
++  const document = await buildDocument({
++    teamId: team.id,
++    userId: creator.id,
++    collectionId: collection.id,
++  });
++  return { team, creator, collection, document };
++}
++
++describe("#verifications.info", () => {
++  it("returns an unowned, unverified and eligible document", async () => {
++    const { team, document } = await setup();
++    const editor = await buildUser({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.info", editor, {
++      body: { documentId: document.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.documentId).toEqual(document.id);
++    expect(body.data.status).toEqual(VerificationStatus.Unverified);
++    expect(body.data.owner).toBeNull();
++    expect(body.data.eligible).toBe(true);
++    expect(body.data.periodMonths).toEqual(6);
++    expect(body.data.abilities).toEqual({
++      verify: false,
++      flag: true,
++      assign: false,
++      claim: true,
++      setPeriod: false,
++    });
++  });
++
++  it("returns 403 for a user who cannot read the document", async () => {
++    const { document } = await setup();
++    const outsider = await buildUser();
++
++    const res = await server.post("/api/verifications.info", outsider, {
++      body: { documentId: document.id },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++
++  it("returns 401 without authentication", async () => {
++    const { document } = await setup();
++
++    const res = await server.post("/api/verifications.info", {
++      body: { documentId: document.id },
++    });
++
++    expect(res.status).toEqual(401);
++  });
++
++  it("returns eligible false and no abilities for a draft", async () => {
++    const team = await buildTeam();
++    const user = await buildAdmin({ teamId: team.id });
++    const document = await buildDraftDocument({
++      teamId: team.id,
++      userId: user.id,
++    });
++
++    const res = await server.post("/api/verifications.info", user, {
++      body: { documentId: document.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.eligible).toBe(false);
++    expect(Object.values(body.data.abilities).every((v) => v === false)).toBe(
++      true
++    );
++  });
++});
++
++describe("#verifications.verify", () => {
++  it("returns 403 when the document is unowned", async () => {
++    const { creator, document } = await setup();
++
++    const res = await server.post("/api/verifications.verify", creator, {
++      body: { documentId: document.id },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++
++  it("verifies for the owner", async () => {
++    const { team, collection } = await setup();
++    const owner = await buildUser({ teamId: team.id });
++    const document = await buildDocument({
++      teamId: team.id,
++      userId: owner.id,
++      collectionId: collection.id,
++    });
++    await buildDocumentVerification({
++      teamId: team.id,
++      documentId: document.id,
++      ownerUserId: owner.id,
++      status: VerificationStatus.Outdated,
++      outdatedAt: new Date(),
++      outdatedReasonKind: OutdatedReasonKind.Flag,
++      outdatedReasonText: "Wrong",
++      outdatedById: owner.id,
++    });
++
++    const res = await server.post("/api/verifications.verify", owner, {
++      body: { documentId: document.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.status).toEqual(VerificationStatus.Verified);
++    expect(body.data.verifiedBy.id).toEqual(owner.id);
++    expect(body.data.verifiedAt).toBeTruthy();
++    expect(body.data.validUntil).toBeTruthy();
++    expect(body.data.outdatedReason).toBeNull();
++    expect(body.data.outdatedAt).toBeNull();
++
++    const verification = await DocumentVerification.findOne({
++      where: { documentId: document.id },
++      rejectOnEmpty: true,
++    });
++    const reloaded = await Document.findByPk(document.id, {
++      rejectOnEmpty: true,
++    });
++    expect(verification.verifiedHash).toEqual(
++      VerificationRules.contentHash(reloaded)
++    );
++    expect(verification.outdatedReasonKind).toBeNull();
++    expect(verification.outdatedById).toBeNull();
++
++    const events = await Event.findAll({
++      where: { name: "documents.verify", documentId: document.id },
++    });
++    expect(events.length).toEqual(1);
++    expect(events[0].actorId).toEqual(owner.id);
++    expect(events[0].data).toEqual({ status: VerificationStatus.Verified });
++  });
++
++  it("lets a backup group member verify", async () => {
++    const { team, document } = await setup();
++    const member = await buildUser({ teamId: team.id });
++    const group = await buildGroup({ teamId: team.id });
++    await buildGroupUser({
++      teamId: team.id,
++      groupId: group.id,
++      userId: member.id,
++    });
++    const owner = await buildUser({ teamId: team.id });
++    await buildDocumentVerification({
++      teamId: team.id,
++      documentId: document.id,
++      ownerUserId: owner.id,
++      backupGroupId: group.id,
++    });
++
++    const res = await server.post("/api/verifications.verify", member, {
++      body: { documentId: document.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.status).toEqual(VerificationStatus.Verified);
++    expect(body.data.verifiedBy.id).toEqual(member.id);
++  });
++
++  it("returns 403 for a plain editor", async () => {
++    const { team, document } = await setup();
++    const owner = await buildUser({ teamId: team.id });
++    const editor = await buildUser({ teamId: team.id });
++    await buildDocumentVerification({
++      teamId: team.id,
++      documentId: document.id,
++      ownerUserId: owner.id,
++    });
++
++    const res = await server.post("/api/verifications.verify", editor, {
++      body: { documentId: document.id },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++});
++
++describe("#verifications.assign", () => {
++  it("returns 403 for a plain editor", async () => {
++    const { team, document } = await setup();
++    const editor = await buildUser({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.assign", editor, {
++      body: { documentId: document.id, ownerUserId: editor.id },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++
++  it("returns 400 when the new owner cannot edit the document", async () => {
++    const { team, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++    const viewer = await buildViewer({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.assign", admin, {
++      body: { documentId: document.id, ownerUserId: viewer.id },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("returns 400 when the backup group cannot edit the document", async () => {
++    const team = await buildTeam();
++    const admin = await buildAdmin({ teamId: team.id });
++    const collection = await buildCollection({
++      teamId: team.id,
++      userId: admin.id,
++      permission: CollectionPermission.Read,
++    });
++    const document = await buildDocument({
++      teamId: team.id,
++      userId: admin.id,
++      collectionId: collection.id,
++    });
++    const group = await buildGroup({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.assign", admin, {
++      body: { documentId: document.id, backupGroupId: group.id },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("returns 400 when both a user and a group owner are given", async () => {
++    const { team, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++    const group = await buildGroup({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.assign", admin, {
++      body: {
++        documentId: document.id,
++        ownerUserId: admin.id,
++        ownerGroupId: group.id,
++      },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("lets an admin assign a group owner and a backup group", async () => {
++    const { team, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++    const group = await buildGroup({ teamId: team.id });
++    const backup = await buildGroup({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.assign", admin, {
++      body: {
++        documentId: document.id,
++        ownerGroupId: group.id,
++        backupGroupId: backup.id,
++      },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.owner).toEqual({
++      type: "group",
++      id: group.id,
++      name: group.name,
++    });
++    expect(body.data.backupOwner).toEqual({ id: backup.id, name: backup.name });
++
++    const events = await Event.findAll({
++      where: { name: "documents.owner_change", documentId: document.id },
++    });
++    expect(events.length).toEqual(1);
++  });
++
++  it("lets a collection manager assign a user owner", async () => {
++    const { team, collection, document } = await setup();
++    const manager = await buildUser({ teamId: team.id });
++    await UserMembership.create({
++      userId: manager.id,
++      collectionId: collection.id,
++      permission: CollectionPermission.Admin,
++      createdById: manager.id,
++    });
++    const owner = await buildUser({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.assign", manager, {
++      body: { documentId: document.id, ownerUserId: owner.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.owner).toEqual({
++      type: "user",
++      id: owner.id,
++      name: owner.name,
++    });
++  });
++
++  it("makes a verified document unowned and unverified when the owner is removed", async () => {
++    const { team, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++    const owner = await buildUser({ teamId: team.id });
++    await buildDocumentVerification({
++      teamId: team.id,
++      documentId: document.id,
++      ownerUserId: owner.id,
++      status: VerificationStatus.Verified,
++      verifiedAt: new Date(),
++      verifiedById: owner.id,
++    });
++
++    const res = await server.post("/api/verifications.assign", admin, {
++      body: { documentId: document.id, ownerUserId: null },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.owner).toBeNull();
++    expect(body.data.status).toEqual(VerificationStatus.Unverified);
++
++    const verification = await DocumentVerification.findOne({
++      where: { documentId: document.id },
++      rejectOnEmpty: true,
++    });
++    expect(verification.unownedAt).toBeTruthy();
++
++    const ownerChanges = await Event.count({
++      where: { name: "documents.owner_change", documentId: document.id },
++    });
++    const unverifies = await Event.count({
++      where: { name: "documents.unverify", documentId: document.id },
++    });
++    expect(ownerChanges).toEqual(1);
++    expect(unverifies).toEqual(1);
++  });
++});
++
++describe("#verifications.claim", () => {
++  it("lets an editor claim an unowned document once", async () => {
++    const { team, document } = await setup();
++    const editor = await buildUser({ teamId: team.id });
++    const other = await buildUser({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.claim", editor, {
++      body: { documentId: document.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.owner).toEqual({
++      type: "user",
++      id: editor.id,
++      name: editor.name,
++    });
++    expect(body.data.abilities.verify).toBe(true);
++    expect(body.data.abilities.claim).toBe(false);
++
++    const second = await server.post("/api/verifications.claim", other, {
++      body: { documentId: document.id },
++    });
++    expect(second.status).toEqual(400);
++
++    const events = await Event.count({
++      where: { name: "documents.owner_change", documentId: document.id },
++    });
++    expect(events).toEqual(1);
++  });
++
++  it("lets an editor claim for a group they belong to", async () => {
++    const { team, document } = await setup();
++    const editor = await buildUser({ teamId: team.id });
++    const group = await buildGroup({ teamId: team.id });
++    await buildGroupUser({
++      teamId: team.id,
++      groupId: group.id,
++      userId: editor.id,
++    });
++
++    const res = await server.post("/api/verifications.claim", editor, {
++      body: { documentId: document.id, groupId: group.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.owner).toEqual({
++      type: "group",
++      id: group.id,
++      name: group.name,
++    });
++  });
++
++  it("returns 400 for a group the actor does not belong to", async () => {
++    const { team, document } = await setup();
++    const editor = await buildUser({ teamId: team.id });
++    const group = await buildGroup({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.claim", editor, {
++      body: { documentId: document.id, groupId: group.id },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("returns 403 for a viewer", async () => {
++    const { team, document } = await setup();
++    const viewer = await buildViewer({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.claim", viewer, {
++      body: { documentId: document.id },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++
++  it("creates a single row when two claims race", async () => {
++    const { team, document } = await setup();
++    const a = await buildUser({ teamId: team.id });
++    const b = await buildUser({ teamId: team.id });
++
++    const results = await Promise.all([
++      server.post("/api/verifications.claim", a, {
++        body: { documentId: document.id },
++      }),
++      server.post("/api/verifications.claim", b, {
++        body: { documentId: document.id },
++      }),
++    ]);
++
++    expect(results.map((r) => r.status).sort((x, y) => x - y)).toEqual([
++      200, 400,
++    ]);
++    expect(
++      await DocumentVerification.count({ where: { documentId: document.id } })
++    ).toEqual(1);
++  });
++});
++
++describe("#verifications.flag", () => {
++  it("lets a viewer flag a document", async () => {
++    const { team, document } = await setup();
++    const viewer = await buildViewer({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.flag", viewer, {
++      body: { documentId: document.id, reason: "  The prices are old.  " },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.status).toEqual(VerificationStatus.Outdated);
++    expect(body.data.outdatedReason).toEqual({
++      kind: OutdatedReasonKind.Flag,
++      text: "The prices are old.",
++      by: { id: viewer.id, name: viewer.name },
++    });
++
++    const events = await Event.findAll({
++      where: { documentId: document.id },
++      order: [["createdAt", "ASC"]],
++    });
++    const names = events.map((e) => e.name);
++    expect(names).toEqual(["documents.flag", "documents.outdate"]);
++    expect(events[1].data).toEqual({
++      status: VerificationStatus.Outdated,
++      reasonKind: OutdatedReasonKind.Flag,
++    });
++  });
++
++  it("returns 400 for an empty reason", async () => {
++    const { team, document } = await setup();
++    const viewer = await buildViewer({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.flag", viewer, {
++      body: { documentId: document.id, reason: "   " },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("returns 400 for a reason over 1000 characters", async () => {
++    const { team, document } = await setup();
++    const viewer = await buildViewer({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.flag", viewer, {
++      body: { documentId: document.id, reason: "a".repeat(1001) },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("returns 403 for a user who cannot read the document", async () => {
++    const { document } = await setup();
++    const outsider = await buildUser();
++
++    const res = await server.post("/api/verifications.flag", outsider, {
++      body: { documentId: document.id, reason: "Wrong" },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++});
++
++describe("#verifications.setPeriod", () => {
++  it("returns 400 for 25 months", async () => {
++    const { team, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.setPeriod", admin, {
++      body: { documentId: document.id, months: 25 },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("returns 400 with both a document and a collection", async () => {
++    const { team, collection, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.setPeriod", admin, {
++      body: { documentId: document.id, collectionId: collection.id, months: 3 },
++    });
++
++    expect(res.status).toEqual(400);
++  });
++
++  it("sets and removes a document override", async () => {
++    const { team, document } = await setup();
++    const admin = await buildAdmin({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.setPeriod", admin, {
++      body: { documentId: document.id, months: 3 },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.periodMonths).toEqual(3);
++    expect(body.data.periodOverrideMonths).toEqual(3);
++
++    const removed = await server.post("/api/verifications.setPeriod", admin, {
++      body: { documentId: document.id, months: null },
++    });
++    const removedBody = await removed.json();
++
++    expect(removed.status).toEqual(200);
++    expect(removedBody.data.periodMonths).toEqual(6);
++    expect(removedBody.data.periodOverrideMonths).toBeNull();
++  });
++
++  it("returns 403 on a document for a plain editor", async () => {
++    const { team, document } = await setup();
++    const editor = await buildUser({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.setPeriod", editor, {
++      body: { documentId: document.id, months: 3 },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++
++  it("lets a collection manager set a collection period", async () => {
++    const { team, collection } = await setup();
++    const manager = await buildUser({ teamId: team.id });
++    await UserMembership.create({
++      userId: manager.id,
++      collectionId: collection.id,
++      permission: CollectionPermission.Admin,
++      createdById: manager.id,
++    });
++
++    const res = await server.post("/api/verifications.setPeriod", manager, {
++      body: { collectionId: collection.id, months: 3 },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data).toEqual({ months: 3, effective: 3 });
++
++    const period = await VerificationPeriod.findOne({
++      where: { teamId: team.id, collectionId: collection.id },
++      rejectOnEmpty: true,
++    });
++    expect(period.months).toEqual(3);
++
++    const removed = await server.post("/api/verifications.setPeriod", manager, {
++      body: { collectionId: collection.id, months: null },
++    });
++    expect(removed.status).toEqual(200);
++    expect((await removed.json()).data).toEqual({ months: null, effective: 6 });
++    expect(
++      await VerificationPeriod.count({
++        where: { teamId: team.id, collectionId: collection.id },
++      })
++    ).toEqual(0);
++  });
++
++  it("returns 403 on a collection for a plain member", async () => {
++    const { team, collection } = await setup();
++    const member = await buildUser({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.setPeriod", member, {
++      body: { collectionId: collection.id, months: 3 },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++
++  it("lets an admin set the workspace period", async () => {
++    const team = await buildTeam();
++    const admin = await buildAdmin({ teamId: team.id });
++
++    const res = await server.post("/api/verifications.setPeriod", admin, {
++      body: { months: 12 },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data).toEqual({ months: 12, effective: 12 });
++
++    const again = await server.post("/api/verifications.setPeriod", admin, {
++      body: { months: 9 },
++    });
++    expect((await again.json()).data).toEqual({ months: 9, effective: 9 });
++    expect(
++      await VerificationPeriod.count({
++        where: { teamId: team.id, collectionId: null },
++      })
++    ).toEqual(1);
++  });
++
++  it("returns 403 on the workspace for a non-admin", async () => {
++    const user = await buildUser();
++
++    const res = await server.post("/api/verifications.setPeriod", user, {
++      body: { months: 12 },
++    });
++
++    expect(res.status).toEqual(403);
++  });
++});
++
++describe("writes on an ineligible document", () => {
++  it("returns 400 for every write on a draft", async () => {
++    const team = await buildTeam();
++    const admin = await buildAdmin({ teamId: team.id });
++    const document = await buildDraftDocument({
++      teamId: team.id,
++      userId: admin.id,
++    });
++
++    const requests: [string, Record<string, unknown>][] = [
++      ["verifications.verify", {}],
++      ["verifications.assign", { ownerUserId: admin.id }],
++      ["verifications.claim", {}],
++      ["verifications.flag", { reason: "Wrong" }],
++      ["verifications.setPeriod", { months: 3 }],
++    ];
++
++    for (const [route, body] of requests) {
++      const res = await server.post(`/api/${route}`, admin, {
++        body: { documentId: document.id, ...body },
++      });
++      expect([route, res.status]).toEqual([route, 400]);
++    }
++
++    expect(
++      await DocumentVerification.count({ where: { documentId: document.id } })
++    ).toEqual(0);
++  });
++});
+diff --git a/plugins/verification/server/api/verifications.ts b/plugins/verification/server/api/verifications.ts
+new file mode 100644
+index 000000000..360a8743d
+--- /dev/null
++++ b/plugins/verification/server/api/verifications.ts
+@@ -0,0 +1,260 @@
++import Router from "@koa/router";
++import { AuthorizationError, ValidationError } from "@server/errors";
++import auth from "@server/middlewares/authentication";
++import { rateLimiter } from "@server/middlewares/rateLimiter";
++import { transaction } from "@server/middlewares/transaction";
++import validate from "@server/middlewares/validate";
++import { Collection, Document, DocumentVerification } from "@server/models";
++import { authorize } from "@server/policies";
++import type { APIContext } from "@server/types";
++import { RateLimiterStrategy } from "@server/utils/RateLimiter";
++import { presentVerification } from "../presenters/verification";
++import { VerificationRules } from "../VerificationRules";
++import { VerificationService } from "../VerificationService";
++import * as T from "./schema";
++
++const router = new Router();
++
++router.post(
++  "verifications.info",
++  auth(),
++  validate(T.VerificationsInfoSchema),
++  async (ctx: APIContext<T.VerificationsInfoReq>) => {
++    const { documentId } = ctx.input.body;
++    const { user } = ctx.state.auth;
++
++    const document = await Document.findByPk(documentId, {
++      userId: user.id,
++      rejectOnEmpty: true,
++    });
++    authorize(user, "read", document);
++
++    const verification =
++      await DocumentVerification.findOrBuildForDocument(document);
++
++    ctx.body = {
++      data: await presentVerification(verification, document, user),
++    };
++  }
++);
++
++router.post(
++  "verifications.assign",
++  auth(),
++  validate(T.VerificationsAssignSchema),
++  transaction(),
++  async (ctx: APIContext<T.VerificationsAssignReq>) => {
++    const { documentId, ownerUserId, ownerGroupId, backupGroupId } =
++      ctx.input.body;
++    const { user } = ctx.state.auth;
++
++    const document = await loadEligibleDocument(
++      ctx,
++      documentId,
++      "verificationAssign"
++    );
++    const verification = await VerificationService.lockForDocument(
++      document,
++      ctx.state.transaction
++    );
++    await VerificationService.assign(
++      verification,
++      document,
++      { ownerUserId, ownerGroupId, backupGroupId },
++      VerificationService.actorFromContext(ctx)
++    );
++
++    ctx.body = {
++      data: await presentVerification(verification, document, user),
++    };
++  }
++);
++
++router.post(
++  "verifications.claim",
++  auth(),
++  validate(T.VerificationsClaimSchema),
++  transaction(),
++  async (ctx: APIContext<T.VerificationsClaimReq>) => {
++    const { documentId, groupId } = ctx.input.body;
++    const { user } = ctx.state.auth;
++
++    const document = await loadEligibleDocument(
++      ctx,
++      documentId,
++      "verificationClaim"
++    );
++    const verification = await VerificationService.lockForDocument(
++      document,
++      ctx.state.transaction
++    );
++    await VerificationService.claim(
++      verification,
++      document,
++      user,
++      groupId,
++      VerificationService.actorFromContext(ctx)
++    );
++
++    ctx.body = {
++      data: await presentVerification(verification, document, user),
++    };
++  }
++);
++
++router.post(
++  "verifications.verify",
++  auth(),
++  validate(T.VerificationsVerifySchema),
++  transaction(),
++  async (ctx: APIContext<T.VerificationsVerifyReq>) => {
++    const { documentId } = ctx.input.body;
++    const { user } = ctx.state.auth;
++
++    const document = await loadEligibleDocument(ctx, documentId, "read");
++    const verification = await VerificationService.lockForDocument(
++      document,
++      ctx.state.transaction
++    );
++    await VerificationService.verify(
++      verification,
++      document,
++      user,
++      VerificationService.actorFromContext(ctx)
++    );
++
++    ctx.body = {
++      data: await presentVerification(verification, document, user),
++    };
++  }
++);
++
++router.post(
++  "verifications.flag",
++  auth(),
++  rateLimiter(RateLimiterStrategy.TenPerHour),
++  validate(T.VerificationsFlagSchema),
++  transaction(),
++  async (ctx: APIContext<T.VerificationsFlagReq>) => {
++    const { documentId, reason } = ctx.input.body;
++    const { user } = ctx.state.auth;
++
++    const document = await loadEligibleDocument(
++      ctx,
++      documentId,
++      "verificationFlag"
++    );
++    const verification = await VerificationService.lockForDocument(
++      document,
++      ctx.state.transaction
++    );
++    await VerificationService.flag(
++      verification,
++      document,
++      user,
++      reason,
++      VerificationService.actorFromContext(ctx)
++    );
++
++    ctx.body = {
++      data: await presentVerification(verification, document, user),
++    };
++  }
++);
++
++router.post(
++  "verifications.setPeriod",
++  auth(),
++  validate(T.VerificationsSetPeriodSchema),
++  transaction(),
++  async (ctx: APIContext<T.VerificationsSetPeriodReq>) => {
++    const { documentId, collectionId, months } = ctx.input.body;
++    const { user } = ctx.state.auth;
++    const { transaction } = ctx.state;
++    const actor = VerificationService.actorFromContext(ctx);
++
++    if (documentId) {
++      const document = await loadEligibleDocument(
++        ctx,
++        documentId,
++        "verificationAssign"
++      );
++      const verification = await VerificationService.lockForDocument(
++        document,
++        transaction
++      );
++      await VerificationService.setDocumentPeriod(verification, months, actor);
++
++      ctx.body = {
++        data: await presentVerification(verification, document, user),
++      };
++      return;
++    }
++
++    if (collectionId) {
++      const collection = await Collection.findByPk(collectionId, {
++        userId: user.id,
++        transaction,
++        rejectOnEmpty: true,
++      });
++      authorize(user, "update", collection);
++      if (collection.isPersonal) {
++        throw ValidationError(
++          "Documents in personal collections cannot be verified"
++        );
++      }
++
++      ctx.body = {
++        data: await VerificationService.setPeriod(collection.id, months, actor),
++      };
++      return;
++    }
++
++    if (!user.isAdmin) {
++      throw AuthorizationError("Admin role required");
++    }
++
++    ctx.body = {
++      data: await VerificationService.setPeriod(null, months, actor),
++    };
++  }
++);
++
++/**
++ * Loads a document for a write, checks the actor may take the action, and
++ * rejects documents that cannot be owned or verified.
++ *
++ * @param ctx the API context.
++ * @param documentId the document to load.
++ * @param ability the policy ability the actor needs on the document.
++ * @returns the document, loaded with the actor's memberships.
++ * @throws AuthorizationError if the actor lacks the ability.
++ * @throws ValidationError if the document is not eligible.
++ */
++async function loadEligibleDocument(
++  ctx: APIContext,
++  documentId: string,
++  ability:
++    | "read"
++    | "verificationAssign"
++    | "verificationClaim"
++    | "verificationFlag"
++): Promise<Document> {
++  const { user } = ctx.state.auth;
++  const document = await Document.findByPk(documentId, {
++    userId: user.id,
++    transaction: ctx.state.transaction,
++    rejectOnEmpty: true,
++  });
++  authorize(user, ability, document);
++
++  if (!(await VerificationRules.isEligible(document))) {
++    throw ValidationError(
++      "Only published documents in shared collections can be owned and verified"
++    );
++  }
++
++  return document;
++}
++
++export default router;
+diff --git a/plugins/verification/server/index.ts b/plugins/verification/server/index.ts
+new file mode 100644
+index 000000000..086c280ae
+--- /dev/null
++++ b/plugins/verification/server/index.ts
+@@ -0,0 +1,12 @@
++import { PluginManager, Hook } from "@server/utils/PluginManager";
++import config from "../plugin.json";
++import verifications from "./api/verifications";
++import "./policies";
++
++PluginManager.add([
++  {
++    ...config,
++    type: Hook.API,
++    value: verifications,
++  },
++]);
+diff --git a/plugins/verification/server/policies.ts b/plugins/verification/server/policies.ts
+new file mode 100644
+index 000000000..763b78e45
+--- /dev/null
++++ b/plugins/verification/server/policies.ts
+@@ -0,0 +1,19 @@
++import { Document, User } from "@server/models";
++import { allow, can } from "@server/policies/cancan";
++import { and, isTeamAdmin, or } from "@server/policies/utils";
++
++allow(User, "verificationAssign", Document, (actor, document) =>
++  or(
++    //
++    can(actor, "manageUsers", document),
++    and(!document?.collection?.isPersonal, isTeamAdmin(actor, document))
++  )
++);
++
++allow(User, "verificationFlag", Document, (actor, document) =>
++  can(actor, "read", document)
++);
++
++allow(User, "verificationClaim", Document, (actor, document) =>
++  can(actor, "update", document)
++);
+diff --git a/plugins/verification/server/presenters/verification.ts b/plugins/verification/server/presenters/verification.ts
+new file mode 100644
+index 000000000..0ea6afa82
+--- /dev/null
++++ b/plugins/verification/server/presenters/verification.ts
+@@ -0,0 +1,118 @@
++import { Group, User } from "@server/models";
++import type { Document, DocumentVerification } from "@server/models";
++import { can } from "@server/policies";
++import type {
++  VerificationAbilities,
++  VerificationInfo,
++  VerificationOwnerRef,
++  VerificationPersonRef,
++} from "../../shared/types";
++import { VerificationRules } from "../VerificationRules";
++
++const NoAbilities: VerificationAbilities = {
++  verify: false,
++  flag: false,
++  assign: false,
++  claim: false,
++  setPeriod: false,
++};
++
++/**
++ * Presents the verification state of a document for a user, including the
++ * actions that user can take.
++ *
++ * @param verification the verification state of the document.
++ * @param document the document, loaded with the user's memberships.
++ * @param user the user viewing the document.
++ * @returns the verification info.
++ */
++export async function presentVerification(
++  verification: DocumentVerification,
++  document: Document,
++  user: User
++): Promise<VerificationInfo> {
++  const eligible = await VerificationRules.isEligible(document);
++  const [
++    ownerUser,
++    ownerGroup,
++    backupGroup,
++    verifiedBy,
++    outdatedBy,
++    periodMonths,
++    validUntil,
++  ] = await Promise.all([
++    findUserRef(verification.ownerUserId),
++    findGroupRef(verification.ownerGroupId),
++    findGroupRef(verification.backupGroupId),
++    findUserRef(verification.verifiedById),
++    findUserRef(verification.outdatedById),
++    VerificationRules.effectivePeriodMonths(verification, document),
++    VerificationRules.validUntil(verification, document),
++  ]);
++
++  let owner: VerificationOwnerRef | null = null;
++  if (ownerUser) {
++    owner = { type: "user", ...ownerUser };
++  } else if (ownerGroup) {
++    owner = { type: "group", ...ownerGroup };
++  }
++
++  return {
++    documentId: document.id,
++    eligible,
++    status: verification.status,
++    owner,
++    backupOwner: backupGroup,
++    verifiedAt: verification.verifiedAt?.toISOString() ?? null,
++    verifiedBy,
++    validUntil: validUntil?.toISOString() ?? null,
++    outdatedAt: verification.outdatedAt?.toISOString() ?? null,
++    outdatedReason: verification.outdatedReasonKind
++      ? {
++          kind: verification.outdatedReasonKind,
++          text: verification.outdatedReasonText ?? null,
++          by: outdatedBy,
++        }
++      : null,
++    periodMonths,
++    periodOverrideMonths: verification.periodMonths ?? null,
++    abilities: eligible
++      ? await presentAbilities(verification, document, user)
++      : NoAbilities,
++  };
++}
++
++async function presentAbilities(
++  verification: DocumentVerification,
++  document: Document,
++  user: User
++): Promise<VerificationAbilities> {
++  const assign = !!can(user, "verificationAssign", document);
++  return {
++    verify: await VerificationRules.canVerify(user, verification),
++    flag: !!can(user, "verificationFlag", document),
++    assign,
++    claim: !verification.isOwned && !!can(user, "verificationClaim", document),
++    setPeriod: assign,
++  };
++}
++
++async function findUserRef(
++  id: string | null | undefined
++): Promise<VerificationPersonRef | null> {
++  if (!id) {
++    return null;
++  }
++  const user = await User.findByPk(id, { paranoid: false });
++  return user ? { id: user.id, name: user.name } : null;
++}
++
++async function findGroupRef(
++  id: string | null | undefined
++): Promise<VerificationPersonRef | null> {
++  if (!id) {
++    return null;
++  }
++  const group = await Group.findByPk(id, { paranoid: false });
++  return group ? { id: group.id, name: group.name } : null;
++}

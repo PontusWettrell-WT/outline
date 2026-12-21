@@ -1,0 +1,343 @@
+# Review package: 919cb7953..HEAD
+
+## Commits
+commit 8678d281c84f884094c8eee74f7dde5e55b55be8
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:13:30 2026 +0100
+
+    feat(verification): show banner on outdated documents
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ .../Verification/OutdatedNotice.test.tsx           | 174 +++++++++++++++++++++
+ app/components/Verification/OutdatedNotice.tsx     |  92 +++++++++++
+ app/scenes/Document/components/Notices.tsx         |   2 +
+ 3 files changed, 268 insertions(+)
+
+## Diff
+diff --git a/app/components/Verification/OutdatedNotice.test.tsx b/app/components/Verification/OutdatedNotice.test.tsx
+new file mode 100644
+index 000000000..e84c44862
+--- /dev/null
++++ b/app/components/Verification/OutdatedNotice.test.tsx
+@@ -0,0 +1,174 @@
++import type * as React from "react";
++import { act } from "react";
++import type * as ReactI18next from "react-i18next";
++import { createRoot } from "react-dom/client";
++import { ThemeProvider } from "styled-components";
++import { buildLightTheme } from "@shared/styles/theme";
++import {
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
++import type { VerificationInfo } from "plugins/verification/shared/types";
++import type Document from "~/models/Document";
++import { OutdatedNotice } from "./OutdatedNotice";
++import { useVerification } from "./useVerification";
++
++vi.mock("./useVerification", () => ({
++  useVerification: vi.fn(),
++}));
++
++vi.mock("react-i18next", async () => {
++  const actual = await vi.importActual<typeof ReactI18next>("react-i18next");
++  return {
++    ...actual,
++    useTranslation: () => ({
++      t: (key: string, options?: Record<string, string>) =>
++        key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) => options?.[name] ?? ""),
++    }),
++  };
++});
++
++vi.mock("~/components/Button", () => ({
++  default: ({
++    children,
++    onClick,
++    disabled,
++  }: {
++    children: React.ReactNode;
++    onClick: () => void;
++    disabled?: boolean;
++  }) => (
++    <button type="button" onClick={onClick} disabled={disabled}>
++      {children}
++    </button>
++  ),
++}));
++
++const useVerificationMock = vi.mocked(useVerification);
++
++function makeInfo(overrides: Partial<VerificationInfo>): VerificationInfo {
++  return {
++    documentId: "doc-1",
++    eligible: true,
++    status: VerificationStatus.Outdated,
++    owner: null,
++    backupOwner: null,
++    verifiedAt: null,
++    verifiedBy: null,
++    validUntil: null,
++    outdatedAt: null,
++    outdatedReason: null,
++    periodMonths: 6,
++    periodOverrideMonths: null,
++    abilities: {
++      verify: true,
++      flag: true,
++      assign: false,
++      claim: false,
++      setPeriod: false,
++    },
++    ...overrides,
++  };
++}
++
++async function renderNotice(info: VerificationInfo | undefined) {
++  useVerificationMock.mockReturnValue({
++    info,
++    refresh: vi.fn(),
++    perform: vi.fn(),
++  });
++  const container = window.document.createElement("div");
++  const root = createRoot(container);
++  const doc = { id: "doc-1", updatedAt: "2026-01-01" } as Document;
++  await act(async () => {
++    root.render(
++      <ThemeProvider theme={buildLightTheme({})}>
++        <OutdatedNotice document={doc} />
++      </ThemeProvider>
++    );
++  });
++  return { container, unmount: () => act(async () => root.unmount()) };
++}
++
++describe("OutdatedNotice", () => {
++  it("renders nothing for a verified document", async () => {
++    const { container, unmount } = await renderNotice(
++      makeInfo({ status: VerificationStatus.Verified })
++    );
++    expect(container.textContent).toBe("");
++    await unmount();
++  });
++
++  it("renders nothing when not eligible", async () => {
++    const { container, unmount } = await renderNotice(
++      makeInfo({ eligible: false })
++    );
++    expect(container.textContent).toBe("");
++    await unmount();
++  });
++
++  it("shows the flagger and reason", async () => {
++    const { container, unmount } = await renderNotice(
++      makeInfo({
++        outdatedReason: {
++          kind: OutdatedReasonKind.Flag,
++          text: "Pricing changed",
++          by: { id: "u1", name: "Ada" },
++        },
++      })
++    );
++    expect(container.textContent).toContain(
++      "This document may be wrong. Ada flagged it: “Pricing changed”"
++    );
++    expect(container.querySelector("button")?.textContent).toBe("Verify");
++    await unmount();
++  });
++
++  it("shows the expired copy", async () => {
++    const { container, unmount } = await renderNotice(
++      makeInfo({
++        outdatedReason: {
++          kind: OutdatedReasonKind.Expired,
++          text: null,
++          by: null,
++        },
++      })
++    );
++    expect(container.textContent).toContain(
++      "This document may be wrong. Its verification period ran out."
++    );
++    await unmount();
++  });
++
++  it("shows the drift copy", async () => {
++    const { container, unmount } = await renderNotice(
++      makeInfo({
++        outdatedReason: {
++          kind: OutdatedReasonKind.Drift,
++          text: null,
++          by: null,
++        },
++      })
++    );
++    expect(container.textContent).toContain(
++      "This document may be wrong. Its linked sources have changed."
++    );
++    await unmount();
++  });
++
++  it("hides the Verify button without the ability", async () => {
++    const { container, unmount } = await renderNotice(
++      makeInfo({
++        abilities: {
++          verify: false,
++          flag: false,
++          assign: false,
++          claim: false,
++          setPeriod: false,
++        },
++      })
++    );
++    expect(container.querySelector("button")).toBeNull();
++    await unmount();
++  });
++});
+diff --git a/app/components/Verification/OutdatedNotice.tsx b/app/components/Verification/OutdatedNotice.tsx
+new file mode 100644
+index 000000000..48c3fbe36
+--- /dev/null
++++ b/app/components/Verification/OutdatedNotice.tsx
+@@ -0,0 +1,92 @@
++import { observer } from "mobx-react";
++import { WarningIcon } from "outline-icons";
++import * as React from "react";
++import { useTranslation } from "react-i18next";
++import styled from "styled-components";
++import { toast } from "sonner";
++import { s } from "@shared/styles";
++import {
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
++import type Document from "~/models/Document";
++import Button from "~/components/Button";
++import { DeprecationNotice } from "~/components/DeprecationNotice";
++import Flex from "~/components/Flex";
++import { useVerification } from "./useVerification";
++
++interface Props {
++  /** The document to show the notice for. */
++  document: Document;
++}
++
++/**
++ * A red banner shown above the text of a document that is Outdated, with the
++ * reason and a button to verify it again when the viewer is allowed to.
++ *
++ * @param props the component props.
++ * @returns the banner, or null when the document is not Outdated.
++ */
++export const OutdatedNotice = observer(function OutdatedNotice({
++  document,
++}: Props) {
++  const { t } = useTranslation();
++  const { info, perform } = useVerification(document);
++  const [busy, setBusy] = React.useState(false);
++
++  const handleVerify = React.useCallback(async () => {
++    setBusy(true);
++    try {
++      await perform("verify", {});
++    } catch (err) {
++      toast.error(err instanceof Error ? err.message : t("Request failed"));
++    } finally {
++      setBusy(false);
++    }
++  }, [perform, t]);
++
++  if (!info || !info.eligible || info.status !== VerificationStatus.Outdated) {
++    return null;
++  }
++
++  const reason = info.outdatedReason;
++  let message = t("This document may be wrong.");
++
++  if (reason?.kind === OutdatedReasonKind.Flag) {
++    message = t(
++      "This document may be wrong. {{name}} flagged it: “{{reason}}”",
++      {
++        name: reason.by?.name ?? t("Someone"),
++        reason: reason.text ?? "",
++      }
++    );
++  } else if (reason?.kind === OutdatedReasonKind.Expired) {
++    message = t("This document may be wrong. Its verification period ran out.");
++  } else if (reason?.kind === OutdatedReasonKind.Drift) {
++    message = t("This document may be wrong. Its linked sources have changed.");
++  }
++
++  return (
++    <div role="alert">
++      <DangerNotice icon={<WarningIcon />}>
++        <Flex align="center" gap={12} wrap>
++          <span>{message}</span>
++          {info.abilities.verify ? (
++            <Button neutral onClick={handleVerify} disabled={busy}>
++              {t("Verify")}
++            </Button>
++          ) : null}
++        </Flex>
++      </DangerNotice>
++    </div>
++  );
++});
++
++const DangerNotice = styled(DeprecationNotice)`
++  background: ${s("danger")};
++  color: ${s("white")};
++
++  span {
++    color: ${s("white")};
++  }
++`;
+diff --git a/app/scenes/Document/components/Notices.tsx b/app/scenes/Document/components/Notices.tsx
+index d2f3ae1e6..e2fd760ca 100644
+--- a/app/scenes/Document/components/Notices.tsx
++++ b/app/scenes/Document/components/Notices.tsx
+@@ -1,19 +1,20 @@
+ import { differenceInDays } from "date-fns";
+ import { TrashIcon, ArchiveIcon } from "outline-icons";
+ import { Trans, useTranslation } from "react-i18next";
+ import styled from "styled-components";
+ import type Document from "~/models/Document";
+ import ErrorBoundary from "~/components/ErrorBoundary";
+ import { DeprecationNotice } from "~/components/DeprecationNotice";
+ import { DeprecatedReason } from "~/components/DeprecatedReason";
+ import Time from "~/components/Time";
++import { OutdatedNotice } from "~/components/Verification/OutdatedNotice";
+ 
+ /**
+  * A notice shown above the document title, for example when the document is
+  * archived or deleted.
+  */
+ export const DocumentNotice = styled(DeprecationNotice)``;
+ 
+ type Props = {
+   document: Document;
+   readOnly: boolean;
+@@ -51,20 +52,21 @@ export default function Notices({ document }: Props) {
+     return (
+       <Trans>
+         This document will be permanently deleted in{" "}
+         <Days dateTime={permanentlyDeletedAt} /> unless restored.
+       </Trans>
+     );
+   }
+ 
+   return (
+     <ErrorBoundary>
++      <OutdatedNotice document={document} />
+       {document.archivedAt && !document.deletedAt && (
+         <DocumentNotice
+           icon={<ArchiveIcon />}
+           description={<DeprecatedReason key={document.id} model={document} />}
+         >
+           {t("Archived by {{userName}}", {
+             userName: document.updatedBy?.name ?? t("Unknown"),
+           })}
+           &nbsp;
+           <Time dateTime={document.updatedAt} addSuffix />

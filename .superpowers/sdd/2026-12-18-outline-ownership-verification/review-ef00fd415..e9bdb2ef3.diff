@@ -1,0 +1,1058 @@
+# Review package: ef00fd415..HEAD
+
+## Commits
+commit e9bdb2ef3ca4030f1e24fbb65ada239d2599b514
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:05:16 2026 +0100
+
+    fix(verification): name the flagger in service items
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+commit 8cccc7fece3f9432f8380fe808fb5f5bba69faad
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:04:39 2026 +0100
+
+    feat(verification): add service API for outline-kms
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ plugins/verification/server/VerificationService.ts |  33 ++
+ plugins/verification/server/api/schema.ts          |  64 +++
+ plugins/verification/server/api/service.test.ts    | 442 +++++++++++++++++++++
+ plugins/verification/server/api/service.ts         | 240 +++++++++++
+ plugins/verification/server/api/verifications.ts   |   3 +
+ .../verification/server/presenters/serviceItem.ts  |  74 ++++
+ .../verification/server/presenters/verification.ts |   8 +-
+ plugins/verification/shared/types.ts               |  20 +
+ 8 files changed, 883 insertions(+), 1 deletion(-)
+
+## Diff
+diff --git a/plugins/verification/server/VerificationService.ts b/plugins/verification/server/VerificationService.ts
+index 720608a9d..5eeec0b66 100644
+--- a/plugins/verification/server/VerificationService.ts
++++ b/plugins/verification/server/VerificationService.ts
+@@ -151,20 +151,53 @@ export class VerificationService {
+     await verification.save({ transaction: actor.transaction });
+ 
+     await this.emit("documents.flag", verification, document, actor, {
+       reasonKind: OutdatedReasonKind.Flag,
+     });
+     await this.emit("documents.outdate", verification, document, actor, {
+       reasonKind: OutdatedReasonKind.Flag,
+     });
+   }
+ 
++  /**
++   * Marks a document as Outdated on behalf of a service. This can only lower
++   * trust, a document that is already Outdated keeps its original reason.
++   *
++   * @param verification the locked verification state.
++   * @param document the document.
++   * @param reasonKind why the document is Outdated.
++   * @param reasonText an optional explanation.
++   * @param actor the actor information.
++   */
++  static async markOutdated(
++    verification: DocumentVerification,
++    document: Document,
++    reasonKind: OutdatedReasonKind.Expired | OutdatedReasonKind.Drift,
++    reasonText: string | undefined,
++    actor: VerificationActor
++  ): Promise<void> {
++    if (verification.status === VerificationStatus.Outdated) {
++      return;
++    }
++
++    verification.status = VerificationStatus.Outdated;
++    verification.outdatedAt = new Date();
++    verification.outdatedReasonKind = reasonKind;
++    verification.outdatedReasonText = reasonText || null;
++    verification.outdatedById = null;
++    await verification.save({ transaction: actor.transaction });
++
++    await this.emit("documents.outdate", verification, document, actor, {
++      reasonKind,
++    });
++  }
++
+   /**
+    * Changes the owner and Backup Owner of a document. New owners must be able
+    * to edit the document. Removing the owner makes the document Unowned.
+    *
+    * @param verification the locked verification state.
+    * @param document the document.
+    * @param changes the owner fields to change.
+    * @param actor the actor information.
+    * @throws ValidationError if a new owner cannot edit the document.
+    */
+diff --git a/plugins/verification/server/api/schema.ts b/plugins/verification/server/api/schema.ts
+index 4a27ba0d0..6dfaa4f60 100644
+--- a/plugins/verification/server/api/schema.ts
++++ b/plugins/verification/server/api/schema.ts
+@@ -1,15 +1,16 @@
+ import { z } from "zod";
+ import { BaseSchema } from "@server/routes/api/schema";
+ import {
+   MaxVerificationPeriodMonths,
+   MinVerificationPeriodMonths,
++  OutdatedReasonKind,
+ } from "../../shared/types";
+ 
+ export const VerificationsInfoSchema = BaseSchema.extend({
+   body: z.object({
+     /** The document to read the verification state of. */
+     documentId: z.uuid(),
+   }),
+ });
+ 
+ export type VerificationsInfoReq = z.infer<typeof VerificationsInfoSchema>;
+@@ -91,10 +92,73 @@ export const VerificationsSetPeriodSchema = BaseSchema.extend({
+         .nullable(),
+     })
+     .refine((body) => !(body.documentId && body.collectionId), {
+       error: "Give either a documentId or a collectionId, not both",
+     }),
+ });
+ 
+ export type VerificationsSetPeriodReq = z.infer<
+   typeof VerificationsSetPeriodSchema
+ >;
++
++export const VerificationsServiceExpiredSchema = BaseSchema.extend({
++  body: z.object({}),
++});
++
++export type VerificationsServiceExpiredReq = z.infer<
++  typeof VerificationsServiceExpiredSchema
++>;
++
++export const VerificationsServiceChangedSchema = BaseSchema.extend({
++  body: z.object({
++    /** Only include changes made at or after this time. */
++    since: z.iso.datetime({ offset: true }),
++
++    /** Which kind of change to list. */
++    kind: z.enum(["outdated", "unowned"]),
++  }),
++});
++
++export type VerificationsServiceChangedReq = z.infer<
++  typeof VerificationsServiceChangedSchema
++>;
++
++export const VerificationsServiceInfoSchema = BaseSchema.extend({
++  body: z.object({
++    /** The document to read the service item of. */
++    documentId: z.uuid(),
++  }),
++});
++
++export type VerificationsServiceInfoReq = z.infer<
++  typeof VerificationsServiceInfoSchema
++>;
++
++export const VerificationsServiceAdminsSchema = BaseSchema.extend({
++  body: z.object({}),
++});
++
++export type VerificationsServiceAdminsReq = z.infer<
++  typeof VerificationsServiceAdminsSchema
++>;
++
++export const VerificationsMarkOutdatedSchema = BaseSchema.extend({
++  body: z
++    .object({
++      /** The document to mark as Outdated. */
++      documentId: z.uuid(),
++
++      /** Why the document is Outdated, a service can only give these. */
++      reasonKind: z.enum([
++        OutdatedReasonKind.Expired,
++        OutdatedReasonKind.Drift,
++      ]),
++
++      /** An optional explanation. */
++      reasonText: z.string().trim().max(1000).optional(),
++    })
++    .strict(),
++});
++
++export type VerificationsMarkOutdatedReq = z.infer<
++  typeof VerificationsMarkOutdatedSchema
++>;
+diff --git a/plugins/verification/server/api/service.test.ts b/plugins/verification/server/api/service.test.ts
+new file mode 100644
+index 000000000..a3f8783e1
+--- /dev/null
++++ b/plugins/verification/server/api/service.test.ts
+@@ -0,0 +1,442 @@
++import { subMonths } from "date-fns";
++import { CollectionPermission } from "@shared/types";
++import { Event } from "@server/models";
++import type { DocumentVerification } from "@server/models";
++import {
++  buildAdmin,
++  buildCollection,
++  buildDocument,
++  buildDocumentVerification,
++  buildGroup,
++  buildGroupUser,
++  buildTeam,
++  buildUser,
++} from "@server/test/factories";
++import { getTestServer } from "@server/test/support";
++import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
++
++const server = getTestServer();
++
++async function setup() {
++  const team = await buildTeam();
++  const admin = await buildAdmin({ teamId: team.id });
++  const owner = await buildUser({ teamId: team.id });
++  const collection = await buildCollection({
++    teamId: team.id,
++    userId: owner.id,
++    permission: CollectionPermission.ReadWrite,
++  });
++  return { team, admin, owner, collection };
++}
++
++async function buildVerified(
++  ctx: Awaited<ReturnType<typeof setup>>,
++  monthsAgo: number,
++  overrides: Partial<DocumentVerification> = {}
++) {
++  const document = await buildDocument({
++    teamId: ctx.team.id,
++    userId: ctx.owner.id,
++    collectionId: ctx.collection.id,
++  });
++  const verification = await buildDocumentVerification({
++    teamId: ctx.team.id,
++    documentId: document.id,
++    status: VerificationStatus.Verified,
++    verifiedAt: subMonths(new Date(), monthsAgo),
++    ownerUserId: ctx.owner.id,
++    ...overrides,
++  });
++  return { document, verification };
++}
++
++describe("service routes", () => {
++  it.each([
++    ["serviceExpired", {}],
++    ["serviceChanged", { since: new Date().toISOString(), kind: "outdated" }],
++    ["serviceInfo", { documentId: "6b5c1e7a-0b6e-4c64-9d57-2a2b0d0c4d11" }],
++    ["serviceAdmins", {}],
++    [
++      "markOutdated",
++      {
++        documentId: "6b5c1e7a-0b6e-4c64-9d57-2a2b0d0c4d11",
++        reasonKind: "expired",
++      },
++    ],
++  ])("verifications.%s returns 403 for non-admins", async (route, body) => {
++    const { team } = await setup();
++    const member = await buildUser({ teamId: team.id });
++
++    const res = await server.post(`/api/verifications.${route}`, member, {
++      body,
++    });
++    expect(res.status).toEqual(403);
++  });
++});
++
++describe("#verifications.serviceExpired", () => {
++  it("lists expired documents and skips ineligible or current ones", async () => {
++    const ctx = await setup();
++    const expired = await buildVerified(ctx, 7, {
++      status: VerificationStatus.Unverified,
++    });
++    const current = await buildVerified(ctx, 5);
++    const archived = await buildVerified(ctx, 7);
++    await archived.document.update({ archivedAt: new Date() });
++    const trashed = await buildVerified(ctx, 7);
++    await trashed.document.destroy();
++    const personal = await buildCollection({
++      teamId: ctx.team.id,
++      userId: ctx.owner.id,
++      ownerId: ctx.owner.id,
++      permission: null,
++    });
++    const inPersonal = await buildDocument({
++      teamId: ctx.team.id,
++      userId: ctx.owner.id,
++      collectionId: personal.id,
++    });
++    await buildDocumentVerification({
++      teamId: ctx.team.id,
++      documentId: inPersonal.id,
++      status: VerificationStatus.Verified,
++      verifiedAt: subMonths(new Date(), 12),
++    });
++    const neverVerified = await buildDocument({
++      teamId: ctx.team.id,
++      userId: ctx.owner.id,
++      collectionId: ctx.collection.id,
++    });
++    await buildDocumentVerification({
++      teamId: ctx.team.id,
++      documentId: neverVerified.id,
++    });
++
++    const res = await server.post(
++      "/api/verifications.serviceExpired",
++      ctx.admin,
++      {
++        body: {},
++      }
++    );
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    const ids = body.data.map((i: { documentId: string }) => i.documentId);
++    expect(ids).toEqual([expired.document.id]);
++    expect(ids).not.toContain(current.document.id);
++    expect(body.data[0].owners).toEqual([
++      { name: ctx.owner.name, email: ctx.owner.email },
++    ]);
++    expect(body.data[0].collectionName).toEqual(ctx.collection.name);
++    expect(body.data[0].url).toContain(expired.document.path);
++
++    // Restoring the archived document brings it back.
++    await archived.document.update({ archivedAt: null });
++    const again = await server.post(
++      "/api/verifications.serviceExpired",
++      ctx.admin,
++      {
++        body: {},
++      }
++    );
++    const againBody = await again.json();
++    expect(
++      againBody.data.map((i: { documentId: string }) => i.documentId)
++    ).toContain(archived.document.id);
++  });
++
++  it("honors the collection period and includes private collections", async () => {
++    const ctx = await setup();
++    const priv = await buildCollection({
++      teamId: ctx.team.id,
++      userId: ctx.owner.id,
++      permission: null,
++    });
++    const document = await buildDocument({
++      teamId: ctx.team.id,
++      userId: ctx.owner.id,
++      collectionId: priv.id,
++    });
++    await buildDocumentVerification({
++      teamId: ctx.team.id,
++      documentId: document.id,
++      status: VerificationStatus.Verified,
++      verifiedAt: subMonths(new Date(), 7),
++    });
++    const longer = await buildVerified(ctx, 7, { periodMonths: 12 });
++
++    const res = await server.post(
++      "/api/verifications.serviceExpired",
++      ctx.admin,
++      {
++        body: {},
++      }
++    );
++    const body = await res.json();
++    const ids = body.data.map((i: { documentId: string }) => i.documentId);
++
++    expect(ids).toEqual([document.id]);
++    expect(ids).not.toContain(longer.document.id);
++  });
++
++  it("paginates", async () => {
++    const ctx = await setup();
++    await buildVerified(ctx, 8);
++    await buildVerified(ctx, 9);
++
++    const res = await server.post(
++      "/api/verifications.serviceExpired",
++      ctx.admin,
++      {
++        body: { limit: 1, offset: 1 },
++      }
++    );
++    const body = await res.json();
++    expect(body.data).toHaveLength(1);
++    expect(body.pagination.total).toEqual(2);
++  });
++});
++
++describe("#verifications.markOutdated", () => {
++  it("marks a document outdated and emits documents.outdate", async () => {
++    const ctx = await setup();
++    const { document } = await buildVerified(ctx, 7);
++
++    const res = await server.post(
++      "/api/verifications.markOutdated",
++      ctx.admin,
++      {
++        body: { documentId: document.id, reasonKind: "expired" },
++      }
++    );
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.status).toEqual(VerificationStatus.Outdated);
++    expect(body.data.outdatedReason.kind).toEqual(OutdatedReasonKind.Expired);
++    const event = await Event.findOne({
++      where: { name: "documents.outdate", documentId: document.id },
++    });
++    expect(event).toBeTruthy();
++  });
++
++  it("keeps the original reason when already outdated", async () => {
++    const ctx = await setup();
++    const { document, verification } = await buildVerified(ctx, 7, {
++      status: VerificationStatus.Outdated,
++      outdatedAt: new Date(),
++      outdatedReasonKind: OutdatedReasonKind.Flag,
++      outdatedReasonText: "Wrong",
++    });
++
++    const res = await server.post(
++      "/api/verifications.markOutdated",
++      ctx.admin,
++      {
++        body: { documentId: document.id, reasonKind: "drift" },
++      }
++    );
++
++    expect(res.status).toEqual(200);
++    await verification.reload();
++    expect(verification.outdatedReasonKind).toEqual(OutdatedReasonKind.Flag);
++    expect(verification.outdatedReasonText).toEqual("Wrong");
++    expect(
++      await Event.count({
++        where: { name: "documents.outdate", documentId: document.id },
++      })
++    ).toEqual(0);
++  });
++
++  it("rejects fields that could raise trust", async () => {
++    const ctx = await setup();
++    const { document, verification } = await buildVerified(ctx, 7, {
++      status: VerificationStatus.Unverified,
++    });
++
++    const res = await server.post(
++      "/api/verifications.markOutdated",
++      ctx.admin,
++      {
++        body: {
++          documentId: document.id,
++          reasonKind: "expired",
++          status: "verified",
++        },
++      }
++    );
++
++    expect(res.status).toEqual(400);
++    await verification.reload();
++    expect(verification.status).toEqual(VerificationStatus.Unverified);
++  });
++
++  it("never yields verified from any state", async () => {
++    const ctx = await setup();
++    for (const status of Object.values(VerificationStatus)) {
++      const { document, verification } = await buildVerified(ctx, 1, {
++        status,
++      });
++      await server.post("/api/verifications.markOutdated", ctx.admin, {
++        body: { documentId: document.id, reasonKind: "drift" },
++      });
++      await verification.reload();
++      expect(verification.status).toEqual(VerificationStatus.Outdated);
++    }
++  });
++});
++
++describe("owners", () => {
++  it("lists only active members of a group owner", async () => {
++    const ctx = await setup();
++    const group = await buildGroup({ teamId: ctx.team.id });
++    const active = await buildUser({ teamId: ctx.team.id });
++    const suspended = await buildUser({
++      teamId: ctx.team.id,
++      suspendedAt: new Date(),
++    });
++    await buildGroupUser({
++      groupId: group.id,
++      userId: active.id,
++      teamId: ctx.team.id,
++    });
++    await buildGroupUser({
++      groupId: group.id,
++      userId: suspended.id,
++      teamId: ctx.team.id,
++    });
++    const { document } = await buildVerified(ctx, 1, {
++      ownerUserId: null,
++      ownerGroupId: group.id,
++    });
++
++    const res = await server.post("/api/verifications.serviceInfo", ctx.admin, {
++      body: { documentId: document.id },
++    });
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.owners).toEqual([
++      { name: active.name, email: active.email },
++    ]);
++  });
++});
++
++describe("#verifications.serviceChanged", () => {
++  it("returns only documents made unowned since the given time", async () => {
++    const ctx = await setup();
++    const recent = await buildVerified(ctx, 1, {
++      ownerUserId: null,
++      status: VerificationStatus.Unverified,
++      unownedAt: new Date(),
++    });
++    await buildVerified(ctx, 1, {
++      ownerUserId: null,
++      status: VerificationStatus.Unverified,
++      unownedAt: subMonths(new Date(), 2),
++    });
++    await buildVerified(ctx, 1);
++
++    const res = await server.post(
++      "/api/verifications.serviceChanged",
++      ctx.admin,
++      {
++        body: {
++          since: subMonths(new Date(), 1).toISOString(),
++          kind: "unowned",
++        },
++      }
++    );
++    const body = await res.json();
++
++    expect(res.status).toEqual(200);
++    expect(body.data.map((i: { documentId: string }) => i.documentId)).toEqual([
++      recent.document.id,
++    ]);
++  });
++
++  it("returns documents made outdated since the given time", async () => {
++    const ctx = await setup();
++    const recent = await buildVerified(ctx, 1, {
++      status: VerificationStatus.Outdated,
++      outdatedAt: new Date(),
++      outdatedReasonKind: OutdatedReasonKind.Flag,
++    });
++    await buildVerified(ctx, 1, {
++      status: VerificationStatus.Outdated,
++      outdatedAt: subMonths(new Date(), 2),
++      outdatedReasonKind: OutdatedReasonKind.Flag,
++    });
++
++    const res = await server.post(
++      "/api/verifications.serviceChanged",
++      ctx.admin,
++      {
++        body: {
++          since: subMonths(new Date(), 1).toISOString(),
++          kind: "outdated",
++        },
++      }
++    );
++    const body = await res.json();
++
++    expect(body.data.map((i: { documentId: string }) => i.documentId)).toEqual([
++      recent.document.id,
++    ]);
++  });
++});
++
++describe("#verifications.serviceAdmins", () => {
++  it("lists active admins of the team", async () => {
++    const ctx = await setup();
++    await buildAdmin({ teamId: ctx.team.id, suspendedAt: new Date() });
++
++    const res = await server.post(
++      "/api/verifications.serviceAdmins",
++      ctx.admin,
++      {
++        body: {},
++      }
++    );
++    const body = await res.json();
++
++    expect(body.data).toEqual([
++      { name: ctx.admin.name, email: ctx.admin.email },
++    ]);
++  });
++});
++
++describe("outdatedReason.by", () => {
++  it("names the flagger for a flag and is null for an expired reason", async () => {
++    const ctx = await setup();
++    const flagged = await buildVerified(ctx, 1, {
++      status: VerificationStatus.Outdated,
++      outdatedAt: new Date(),
++      outdatedReasonKind: OutdatedReasonKind.Flag,
++      outdatedReasonText: "Wrong",
++      outdatedById: ctx.owner.id,
++    });
++    const expired = await buildVerified(ctx, 7);
++    await server.post("/api/verifications.markOutdated", ctx.admin, {
++      body: { documentId: expired.document.id, reasonKind: "expired" },
++    });
++
++    const flaggedRes = await server.post(
++      "/api/verifications.serviceInfo",
++      ctx.admin,
++      { body: { documentId: flagged.document.id } }
++    );
++    const expiredRes = await server.post(
++      "/api/verifications.serviceInfo",
++      ctx.admin,
++      { body: { documentId: expired.document.id } }
++    );
++
++    expect((await flaggedRes.json()).data.outdatedReason.by).toEqual({
++      id: ctx.owner.id,
++      name: ctx.owner.name,
++    });
++    expect((await expiredRes.json()).data.outdatedReason.by).toBeNull();
++  });
++});
+diff --git a/plugins/verification/server/api/service.ts b/plugins/verification/server/api/service.ts
+new file mode 100644
+index 000000000..fd395bcc1
+--- /dev/null
++++ b/plugins/verification/server/api/service.ts
+@@ -0,0 +1,240 @@
++import type Router from "@koa/router";
++import { Op, Sequelize } from "sequelize";
++import type { WhereOptions } from "sequelize";
++import { UserRole } from "@shared/types";
++import { NotFoundError } from "@server/errors";
++import auth from "@server/middlewares/authentication";
++import { transaction } from "@server/middlewares/transaction";
++import validate from "@server/middlewares/validate";
++import {
++  Collection,
++  Document,
++  DocumentVerification,
++  User,
++} from "@server/models";
++import pagination, {
++  paginateQuery,
++} from "@server/routes/api/middlewares/pagination";
++import type { APIContext } from "@server/types";
++import { VerificationStatus } from "../../shared/types";
++import { presentServiceItem } from "../presenters/serviceItem";
++import { VerificationRules } from "../VerificationRules";
++import { VerificationService } from "../VerificationService";
++import * as T from "./schema";
++
++/**
++ * Mounts the routes used by outline-kms on the verification router. They need
++ * an admin, do not check access to single documents and only ever lower trust.
++ *
++ * @param router the router to add the routes to.
++ */
++export function registerServiceRoutes(router: Router) {
++  router.post(
++    "verifications.serviceExpired",
++    auth({ role: UserRole.Admin }),
++    pagination(),
++    validate(T.VerificationsServiceExpiredSchema),
++    async (ctx: APIContext<T.VerificationsServiceExpiredReq>) => {
++      const { user } = ctx.state.auth;
++
++      // The period is the document, collection, workspace or default period.
++      const expired = Sequelize.literal(`
++        "document_verification"."verifiedAt" + make_interval(months => COALESCE(
++          "document_verification"."periodMonths",
++          (SELECT vp."months" FROM "verification_periods" vp
++            WHERE vp."teamId" = "document_verification"."teamId"
++            AND vp."collectionId" = "document"."collectionId"),
++          (SELECT vp."months" FROM "verification_periods" vp
++            WHERE vp."teamId" = "document_verification"."teamId"
++            AND vp."collectionId" IS NULL),
++          6
++        )) <= NOW()
++      `);
++
++      await respondWithItems(ctx, {
++        teamId: user.teamId,
++        where: {
++          status: {
++            [Op.in]: [
++              VerificationStatus.Verified,
++              VerificationStatus.Unverified,
++            ],
++          },
++          verifiedAt: { [Op.ne]: null },
++          [Op.and]: [expired],
++        },
++        order: [["verifiedAt", "ASC"]],
++      });
++    }
++  );
++
++  router.post(
++    "verifications.serviceChanged",
++    auth({ role: UserRole.Admin }),
++    pagination(),
++    validate(T.VerificationsServiceChangedSchema),
++    async (ctx: APIContext<T.VerificationsServiceChangedReq>) => {
++      const { since, kind } = ctx.input.body;
++      const { user } = ctx.state.auth;
++      const sinceDate = new Date(since);
++
++      if (kind === "outdated") {
++        await respondWithItems(ctx, {
++          teamId: user.teamId,
++          where: {
++            status: VerificationStatus.Outdated,
++            outdatedAt: { [Op.gte]: sinceDate },
++          },
++          order: [["outdatedAt", "ASC"]],
++        });
++        return;
++      }
++
++      await respondWithItems(ctx, {
++        teamId: user.teamId,
++        where: {
++          ownerUserId: null,
++          ownerGroupId: null,
++          unownedAt: { [Op.gte]: sinceDate },
++        },
++        order: [["unownedAt", "ASC"]],
++      });
++    }
++  );
++
++  router.post(
++    "verifications.serviceInfo",
++    auth({ role: UserRole.Admin }),
++    validate(T.VerificationsServiceInfoSchema),
++    async (ctx: APIContext<T.VerificationsServiceInfoReq>) => {
++      const { documentId } = ctx.input.body;
++      const { user } = ctx.state.auth;
++
++      const document = await Document.findOne({
++        where: { id: documentId, teamId: user.teamId },
++      });
++      if (!document || !(await VerificationRules.isEligible(document))) {
++        throw NotFoundError("Document could not be found");
++      }
++
++      const verification =
++        await DocumentVerification.findOrBuildForDocument(document);
++      ctx.body = { data: await presentServiceItem(verification, document) };
++    }
++  );
++
++  router.post(
++    "verifications.serviceAdmins",
++    auth({ role: UserRole.Admin }),
++    validate(T.VerificationsServiceAdminsSchema),
++    async (ctx: APIContext<T.VerificationsServiceAdminsReq>) => {
++      const { user } = ctx.state.auth;
++
++      const admins = await User.findAll({
++        where: {
++          teamId: user.teamId,
++          role: UserRole.Admin,
++          suspendedAt: null,
++        },
++        order: [["name", "ASC"]],
++      });
++
++      ctx.body = {
++        data: admins.flatMap((admin) =>
++          admin.email ? [{ name: admin.name, email: admin.email }] : []
++        ),
++      };
++    }
++  );
++
++  router.post(
++    "verifications.markOutdated",
++    auth({ role: UserRole.Admin }),
++    validate(T.VerificationsMarkOutdatedSchema),
++    transaction(),
++    async (ctx: APIContext<T.VerificationsMarkOutdatedReq>) => {
++      const { documentId, reasonKind, reasonText } = ctx.input.body;
++      const { user } = ctx.state.auth;
++
++      const document = await Document.findOne({
++        where: { id: documentId, teamId: user.teamId },
++        transaction: ctx.state.transaction,
++      });
++      if (!document || !(await VerificationRules.isEligible(document))) {
++        throw NotFoundError("Document could not be found");
++      }
++
++      const verification = await VerificationService.lockForDocument(
++        document,
++        ctx.state.transaction
++      );
++      await VerificationService.markOutdated(
++        verification,
++        document,
++        reasonKind,
++        reasonText,
++        VerificationService.actorFromContext(ctx)
++      );
++
++      ctx.body = { data: await presentServiceItem(verification, document) };
++    }
++  );
++}
++
++interface ServiceQuery {
++  teamId: string;
++  where: WhereOptions<DocumentVerification>;
++  order: [string, "ASC" | "DESC"][];
++}
++
++/**
++ * Responds with a page of service items for eligible documents of the team
++ * whose verification state matches the query.
++ */
++async function respondWithItems(ctx: APIContext, query: ServiceQuery) {
++  const options = {
++    where: { ...query.where, teamId: query.teamId },
++    include: [
++      {
++        model: Document.unscoped(),
++        as: "document",
++        required: true,
++        where: {
++          publishedAt: { [Op.ne]: null },
++          template: false,
++          archivedAt: null,
++          collectionId: { [Op.ne]: null },
++        },
++        include: [
++          {
++            model: Collection.unscoped(),
++            as: "collection",
++            required: true,
++            where: { ownerId: null, archivedAt: null },
++          },
++        ],
++      },
++    ],
++  };
++
++  const { results, pagination: page } = await paginateQuery(
++    ctx,
++    (opts) =>
++      DocumentVerification.findAll({
++        ...options,
++        order: [...query.order, ["id", "ASC"]],
++        offset: opts.offset,
++        limit: opts.limit,
++      }),
++    () => DocumentVerification.count(options)
++  );
++
++  ctx.body = {
++    pagination: page,
++    data: await Promise.all(
++      results.map((verification) =>
++        presentServiceItem(verification, verification.document)
++      )
++    ),
++  };
++}
+diff --git a/plugins/verification/server/api/verifications.ts b/plugins/verification/server/api/verifications.ts
+index 360a8743d..db1578851 100644
+--- a/plugins/verification/server/api/verifications.ts
++++ b/plugins/verification/server/api/verifications.ts
+@@ -4,24 +4,27 @@ import auth from "@server/middlewares/authentication";
+ import { rateLimiter } from "@server/middlewares/rateLimiter";
+ import { transaction } from "@server/middlewares/transaction";
+ import validate from "@server/middlewares/validate";
+ import { Collection, Document, DocumentVerification } from "@server/models";
+ import { authorize } from "@server/policies";
+ import type { APIContext } from "@server/types";
+ import { RateLimiterStrategy } from "@server/utils/RateLimiter";
+ import { presentVerification } from "../presenters/verification";
+ import { VerificationRules } from "../VerificationRules";
+ import { VerificationService } from "../VerificationService";
++import { registerServiceRoutes } from "./service";
+ import * as T from "./schema";
+ 
+ const router = new Router();
+ 
++registerServiceRoutes(router);
++
+ router.post(
+   "verifications.info",
+   auth(),
+   validate(T.VerificationsInfoSchema),
+   async (ctx: APIContext<T.VerificationsInfoReq>) => {
+     const { documentId } = ctx.input.body;
+     const { user } = ctx.state.auth;
+ 
+     const document = await Document.findByPk(documentId, {
+       userId: user.id,
+diff --git a/plugins/verification/server/presenters/serviceItem.ts b/plugins/verification/server/presenters/serviceItem.ts
+new file mode 100644
+index 000000000..30c51089f
+--- /dev/null
++++ b/plugins/verification/server/presenters/serviceItem.ts
+@@ -0,0 +1,74 @@
++import { GroupUser, User } from "@server/models";
++import type { Document, DocumentVerification } from "@server/models";
++import env from "@server/env";
++import type {
++  VerificationServiceItem,
++  VerificationServiceOwner,
++} from "../../shared/types";
++import { findUserRef } from "./verification";
++import { VerificationRules } from "../VerificationRules";
++
++/**
++ * Presents a document and its verification state for outline-kms.
++ *
++ * @param verification the verification state of the document.
++ * @param document the document, with its collection loaded.
++ * @returns the service item, with the people to notify as owners.
++ */
++export async function presentServiceItem(
++  verification: DocumentVerification,
++  document: Document
++): Promise<VerificationServiceItem> {
++  const [validUntil, owners, collection, outdatedBy] = await Promise.all([
++    VerificationRules.validUntil(verification, document),
++    findOwners(verification),
++    document.collection ?? document.$get("collection"),
++    findUserRef(verification.outdatedById),
++  ]);
++
++  return {
++    documentId: document.id,
++    title: document.title,
++    url: `${env.URL}${document.url}`,
++    collectionName: collection?.name ?? "",
++    status: verification.status,
++    validUntil: validUntil?.toISOString() ?? null,
++    outdatedAt: verification.outdatedAt?.toISOString() ?? null,
++    outdatedReason: verification.outdatedReasonKind
++      ? {
++          kind: verification.outdatedReasonKind,
++          text: verification.outdatedReasonText ?? null,
++          by: outdatedBy,
++        }
++      : null,
++    unownedAt: verification.unownedAt?.toISOString() ?? null,
++    owners,
++  };
++}
++
++async function findOwners(
++  verification: DocumentVerification
++): Promise<VerificationServiceOwner[]> {
++  let userIds: string[] = [];
++
++  if (verification.ownerUserId) {
++    userIds = [verification.ownerUserId];
++  } else if (verification.ownerGroupId) {
++    const memberships = await GroupUser.findAll({
++      where: { groupId: verification.ownerGroupId },
++    });
++    userIds = memberships.map((m) => m.userId);
++  }
++  if (!userIds.length) {
++    return [];
++  }
++
++  // Suspended and deleted users are not notified.
++  const users = await User.findAll({
++    where: { id: userIds, suspendedAt: null },
++    order: [["name", "ASC"]],
++  });
++  return users.flatMap((u) =>
++    u.email ? [{ name: u.name, email: u.email }] : []
++  );
++}
+diff --git a/plugins/verification/server/presenters/verification.ts b/plugins/verification/server/presenters/verification.ts
+index 0ea6afa82..faecf3118 100644
+--- a/plugins/verification/server/presenters/verification.ts
++++ b/plugins/verification/server/presenters/verification.ts
+@@ -90,21 +90,27 @@ async function presentAbilities(
+   const assign = !!can(user, "verificationAssign", document);
+   return {
+     verify: await VerificationRules.canVerify(user, verification),
+     flag: !!can(user, "verificationFlag", document),
+     assign,
+     claim: !verification.isOwned && !!can(user, "verificationClaim", document),
+     setPeriod: assign,
+   };
+ }
+ 
+-async function findUserRef(
++/**
++ * Finds a reference to a user, including deleted users.
++ *
++ * @param id the user id, if any.
++ * @returns the user reference, or null when there is no such user.
++ */
++export async function findUserRef(
+   id: string | null | undefined
+ ): Promise<VerificationPersonRef | null> {
+   if (!id) {
+     return null;
+   }
+   const user = await User.findByPk(id, { paranoid: false });
+   return user ? { id: user.id, name: user.name } : null;
+ }
+ 
+ async function findGroupRef(
+diff --git a/plugins/verification/shared/types.ts b/plugins/verification/shared/types.ts
+index 7f78fd169..a993a4a18 100644
+--- a/plugins/verification/shared/types.ts
++++ b/plugins/verification/shared/types.ts
+@@ -50,10 +50,30 @@ export interface VerificationInfo {
+   outdatedAt: string | null;
+   outdatedReason: {
+     kind: OutdatedReasonKind;
+     text: string | null;
+     by: VerificationPersonRef | null;
+   } | null;
+   periodMonths: number;
+   periodOverrideMonths: number | null;
+   abilities: VerificationAbilities;
+ }
++
++/** A person to notify about a document, as returned to the service API. */
++export interface VerificationServiceOwner {
++  name: string;
++  email: string;
++}
++
++/** A document and its verification state, as returned to outline-kms. */
++export interface VerificationServiceItem {
++  documentId: string;
++  title: string;
++  url: string;
++  collectionName: string;
++  status: VerificationStatus;
++  validUntil: string | null;
++  outdatedAt: string | null;
++  outdatedReason: VerificationInfo["outdatedReason"];
++  unownedAt: string | null;
++  owners: VerificationServiceOwner[];
++}

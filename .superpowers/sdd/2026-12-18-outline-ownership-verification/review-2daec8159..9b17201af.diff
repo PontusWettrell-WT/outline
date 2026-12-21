@@ -1,0 +1,211 @@
+# Review package: 2daec8159..HEAD
+
+## Commits
+commit 9b17201af4e51d281ea2238bf17e004e9f6ca384
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:28:19 2026 +0100
+
+    fix(verification): share verification info between hook instances
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ .../Verification/useVerification.test.ts           | 21 +++++++++++-
+ app/components/Verification/useVerification.ts     | 40 +++++++++++++++++-----
+ 2 files changed, 52 insertions(+), 9 deletions(-)
+
+## Diff
+diff --git a/app/components/Verification/useVerification.test.ts b/app/components/Verification/useVerification.test.ts
+index 7a9890002..4c1336c51 100644
+--- a/app/components/Verification/useVerification.test.ts
++++ b/app/components/Verification/useVerification.test.ts
+@@ -1,20 +1,20 @@
+ import * as React from "react";
+ import { act } from "react";
+ import { createRoot } from "react-dom/client";
+ import type {
+   VerificationInfo,
+   VerificationStatus,
+ } from "plugins/verification/shared/types";
+ import type Document from "~/models/Document";
+ import { client } from "~/utils/ApiClient";
+-import { useVerification } from "./useVerification";
++import { clearVerificationCache, useVerification } from "./useVerification";
+ 
+ vi.mock("~/utils/ApiClient", () => ({
+   client: { post: vi.fn() },
+ }));
+ 
+ const post = vi.mocked(client.post);
+ 
+ function makeInfo(status: string): VerificationInfo {
+   return {
+     documentId: "doc-1",
+@@ -60,20 +60,21 @@ function renderHook() {
+     act(async () => {
+       root.render(React.createElement(Harness, { document }));
+     });
+ 
+   return { result, render, unmount: () => act(async () => root.unmount()) };
+ }
+ 
+ describe("useVerification", () => {
+   beforeEach(() => {
+     vi.useFakeTimers();
++    clearVerificationCache();
+     post.mockReset();
+     post.mockResolvedValue({ data: makeInfo("unverified") });
+   });
+ 
+   afterEach(() => {
+     vi.useRealTimers();
+   });
+ 
+   it("loads the info for the document", async () => {
+     const hook = renderHook();
+@@ -125,11 +126,29 @@ describe("useVerification", () => {
+     await act(async () => {
+       await hook.result.current?.perform("verify", {});
+     });
+ 
+     expect(post).toHaveBeenLastCalledWith("/verifications.verify", {
+       documentId: "doc-1",
+     });
+     expect(hook.result.current?.info?.status).toBe("verified");
+     await hook.unmount();
+   });
++
++  it("shares info between hook instances of the same document", async () => {
++    const a = renderHook();
++    const b = renderHook();
++    await a.render(fakeDocument("doc-1", "2026-01-01"));
++    await b.render(fakeDocument("doc-1", "2026-01-01"));
++    expect(b.result.current?.info?.status).toBe("unverified");
++
++    post.mockResolvedValueOnce({ data: makeInfo("verified") });
++    await act(async () => {
++      await a.result.current?.perform("verify", {});
++    });
++
++    expect(a.result.current?.info?.status).toBe("verified");
++    expect(b.result.current?.info?.status).toBe("verified");
++    await a.unmount();
++    await b.unmount();
++  });
+ });
+diff --git a/app/components/Verification/useVerification.ts b/app/components/Verification/useVerification.ts
+index 28f6a8110..bc6705375 100644
+--- a/app/components/Verification/useVerification.ts
++++ b/app/components/Verification/useVerification.ts
+@@ -7,63 +7,87 @@ import { client } from "~/utils/ApiClient";
+ export type VerificationRoute =
+   | "verify"
+   | "flag"
+   | "assign"
+   | "claim"
+   | "setPeriod";
+ 
+ /** How long to wait after an edit so the server processor can run first. */
+ const REFETCH_DELAY_MS = 2000;
+ 
++const cache = new Map<string, VerificationInfo>();
++const listeners = new Set<() => void>();
++
++function subscribe(listener: () => void) {
++  listeners.add(listener);
++  return () => {
++    listeners.delete(listener);
++  };
++}
++
++function setCached(documentId: string, info: VerificationInfo) {
++  cache.set(documentId, info);
++  listeners.forEach((listener) => listener());
++}
++
+ /**
+- * Loads the verification info of a document and keeps it fresh.
++ * Empties the shared verification cache. Intended for tests.
++ */
++export function clearVerificationCache() {
++  cache.clear();
++  listeners.forEach((listener) => listener());
++}
++
++/**
++ * Loads the verification info of a document and keeps it fresh. The info is
++ * shared by every hook instance for the same document, so an action taken in
++ * one place updates all consumers.
+  *
+  * @param document the document to load verification info for.
+  * @returns the info (undefined until loaded), a refresh function and a function to perform an action.
+  */
+ export function useVerification(document: Pick<Document, "id" | "updatedAt">): {
+   info: VerificationInfo | undefined;
+   refresh: () => Promise<void>;
+   perform: (
+     route: VerificationRoute,
+     body: Record<string, unknown>
+   ) => Promise<void>;
+ } {
+   const documentId = document.id;
+   const updatedAt = document.updatedAt;
+-  const [state, setState] = React.useState<{
+-    documentId: string;
+-    info: VerificationInfo;
+-  }>();
++  const info = React.useSyncExternalStore(subscribe, () =>
++    cache.get(documentId)
++  );
+   const previous = React.useRef<{ id: string; updatedAt: string }>(undefined);
+ 
+   const refresh = React.useCallback(async () => {
+     try {
+       const res = await client.post<{ data: VerificationInfo }>(
+         "/verifications.info",
+         {
+           documentId,
+         }
+       );
+-      setState({ documentId, info: res.data });
++      setCached(documentId, res.data);
+     } catch {
+       // The badge is optional; leave the previous state in place.
+     }
+   }, [documentId]);
+ 
+   const perform = React.useCallback(
+     async (route: VerificationRoute, body: Record<string, unknown>) => {
+       const res = await client.post<{ data: VerificationInfo }>(
+         `/verifications.${route}`,
+         { documentId, ...body }
+       );
+-      setState({ documentId, info: res.data });
++      setCached(documentId, res.data);
+     },
+     [documentId]
+   );
+ 
+   React.useEffect(() => {
+     const last = previous.current;
+     previous.current = { id: documentId, updatedAt };
+ 
+     if (last && last.id === documentId && last.updatedAt === updatedAt) {
+       return;
+@@ -73,15 +97,15 @@ export function useVerification(document: Pick<Document, "id" | "updatedAt">): {
+     if (!last || last.id !== documentId) {
+       void refresh();
+       return;
+     }
+ 
+     const timer = setTimeout(() => void refresh(), REFETCH_DELAY_MS);
+     return () => clearTimeout(timer);
+   }, [documentId, updatedAt, refresh]);
+ 
+   return {
+-    info: state?.documentId === documentId ? state.info : undefined,
++    info,
+     refresh,
+     perform,
+   };
+ }

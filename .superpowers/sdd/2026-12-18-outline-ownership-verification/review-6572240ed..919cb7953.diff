@@ -1,0 +1,228 @@
+# Review package: 6572240ed..HEAD
+
+## Commits
+commit 919cb7953b6e93ae1c2545e14f416e806f2051bc
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:11:39 2026 +0100
+
+    fix(verification): add No Backup Owner option and test clear paths
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+## Files changed
+ .../Verification/VerificationPopover.tsx           | 38 ++++------------
+ app/components/Verification/assignment.test.ts     | 49 ++++++++++++++++++++
+ app/components/Verification/assignment.ts          | 53 ++++++++++++++++++++++
+ 3 files changed, 112 insertions(+), 28 deletions(-)
+
+## Diff
+diff --git a/app/components/Verification/VerificationPopover.tsx b/app/components/Verification/VerificationPopover.tsx
+index 6577843b3..91c55ed33 100644
+--- a/app/components/Verification/VerificationPopover.tsx
++++ b/app/components/Verification/VerificationPopover.tsx
+@@ -10,25 +10,28 @@ import {
+ } from "plugins/verification/shared/types";
+ import type { VerificationInfo } from "plugins/verification/shared/types";
+ import Button from "~/components/Button";
+ import Flex from "~/components/Flex";
+ import Input from "~/components/Input";
+ import type { Option } from "~/components/InputSelect";
+ import { InputSelect } from "~/components/InputSelect";
+ import Text from "~/components/Text";
+ import Time from "~/components/Time";
+ import useStores from "~/hooks/useStores";
++import {
++  NONE,
++  backupAssignBody,
++  buildBackupOptions,
++  ownerAssignBody,
++} from "./assignment";
+ import type { VerificationRoute } from "./useVerification";
+ 
+-/** Select value meaning "nobody"; Radix selects cannot use an empty string. */
+-const NONE = "__none__";
+-
+ interface Props {
+   /** The verification info to display. */
+   info: VerificationInfo;
+   /** Performs an action and replaces the info with the response. */
+   perform: (
+     route: VerificationRoute,
+     body: Record<string, unknown>
+   ) => Promise<void>;
+   /** Called after an action that should close the popover. */
+   onDone: () => void;
+@@ -253,55 +256,34 @@ const AssignSection = observer(function AssignSection({
+       ...groups.orderedData.map((group): Option => ({
+         type: "item",
+         label: group.name,
+         value: `group:${group.id}`,
+       })),
+     ],
+     [t, users.activeOrInvited, groups.orderedData]
+   );
+ 
+   const backupOptions = React.useMemo<Option[]>(
+-    () =>
+-      groups.orderedData.map((group): Option => ({
+-        type: "item",
+-        label: group.name,
+-        value: group.id,
+-      })),
+-    [groups.orderedData]
++    () => buildBackupOptions(groups.orderedData, t("No Backup Owner")),
++    [t, groups.orderedData]
+   );
+ 
+   const handleOwnerChange = React.useCallback(
+     (value: string) => {
+-      if (value === NONE) {
+-        void run("assign", { ownerUserId: null, ownerGroupId: null }, false);
+-        return;
+-      }
+-
+-      const [kind, id] = value.split(":");
+-      void run(
+-        "assign",
+-        kind === "group"
+-          ? { ownerGroupId: id, ownerUserId: null }
+-          : { ownerUserId: id, ownerGroupId: null },
+-        false
+-      );
++      void run("assign", ownerAssignBody(value), false);
+     },
+     [run]
+   );
+ 
+   const handleBackupChange = React.useCallback(
+     (value: string) => {
+-      void run(
+-        "assign",
+-        { backupGroupId: value === NONE ? null : value },
+-        false
+-      );
++      void run("assign", backupAssignBody(value), false);
+     },
+     [run]
+   );
+ 
+   const ownerValue = info.owner ? `${info.owner.type}:${info.owner.id}` : NONE;
+ 
+   return (
+     <Assign>
+       <InputSelect
+         label={t("Owner")}
+diff --git a/app/components/Verification/assignment.test.ts b/app/components/Verification/assignment.test.ts
+new file mode 100644
+index 000000000..e12ab0b20
+--- /dev/null
++++ b/app/components/Verification/assignment.test.ts
+@@ -0,0 +1,49 @@
++import {
++  NONE,
++  backupAssignBody,
++  buildBackupOptions,
++  ownerAssignBody,
++} from "./assignment";
++
++describe("assignment", () => {
++  it("clears the owner with nulls", () => {
++    expect(ownerAssignBody(NONE)).toEqual({
++      ownerUserId: null,
++      ownerGroupId: null,
++    });
++  });
++
++  it("assigns a user or group owner and clears the other", () => {
++    expect(ownerAssignBody("user:u1")).toEqual({
++      ownerUserId: "u1",
++      ownerGroupId: null,
++    });
++    expect(ownerAssignBody("group:g1")).toEqual({
++      ownerGroupId: "g1",
++      ownerUserId: null,
++    });
++  });
++
++  it("clears the Backup Owner with null", () => {
++    expect(backupAssignBody(NONE)).toEqual({ backupGroupId: null });
++    expect(backupAssignBody("g1")).toEqual({ backupGroupId: "g1" });
++  });
++
++  it("offers a No Backup Owner option that carries the clear value", () => {
++    const options = buildBackupOptions(
++      [{ id: "g1", name: "Team" }],
++      "No Backup Owner"
++    );
++
++    expect(options[0]).toEqual({
++      type: "item",
++      label: "No Backup Owner",
++      value: NONE,
++    });
++    expect(options).toContainEqual({
++      type: "item",
++      label: "Team",
++      value: "g1",
++    });
++  });
++});
+diff --git a/app/components/Verification/assignment.ts b/app/components/Verification/assignment.ts
+new file mode 100644
+index 000000000..5ae8dd106
+--- /dev/null
++++ b/app/components/Verification/assignment.ts
+@@ -0,0 +1,53 @@
++import type { Option } from "~/components/InputSelect";
++
++/** Select value meaning "nobody"; Radix selects cannot use an empty string. */
++export const NONE = "__none__";
++
++/**
++ * Builds the options of the Backup Owner select, led by a way to clear it.
++ *
++ * @param groups the groups that can be chosen.
++ * @param noneLabel the label of the option that clears the Backup Owner.
++ * @returns the select options.
++ */
++export function buildBackupOptions(
++  groups: { id: string; name: string }[],
++  noneLabel: string
++): Option[] {
++  return [
++    { type: "item", label: noneLabel, value: NONE },
++    { type: "separator" },
++    ...groups.map((group): Option => ({
++      type: "item",
++      label: group.name,
++      value: group.id,
++    })),
++  ];
++}
++
++/**
++ * Converts an owner select value into a `verifications.assign` body.
++ *
++ * @param value the chosen value, `NONE`, `user:<id>` or `group:<id>`.
++ * @returns the request body; nulls clear the owner.
++ */
++export function ownerAssignBody(value: string): Record<string, unknown> {
++  if (value === NONE) {
++    return { ownerUserId: null, ownerGroupId: null };
++  }
++
++  const [kind, id] = value.split(":");
++  return kind === "group"
++    ? { ownerGroupId: id, ownerUserId: null }
++    : { ownerUserId: id, ownerGroupId: null };
++}
++
++/**
++ * Converts a Backup Owner select value into a `verifications.assign` body.
++ *
++ * @param value the chosen group id, or `NONE`.
++ * @returns the request body; null clears the Backup Owner.
++ */
++export function backupAssignBody(value: string): Record<string, unknown> {
++  return { backupGroupId: value === NONE ? null : value };
++}

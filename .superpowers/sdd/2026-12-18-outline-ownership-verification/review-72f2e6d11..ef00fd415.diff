@@ -1,0 +1,509 @@
+# Review package: 72f2e6d11..HEAD
+
+## Commits
+commit ef00fd41565bfface73075b66bcf1c9a001390bc
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 15:00:46 2026 +0100
+
+    feat(verification): react to edits and owners leaving
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ plugins/verification/server/index.ts               |   5 +
+ .../processors/VerificationProcessor.test.ts       | 249 +++++++++++++++++++++
+ .../server/processors/VerificationProcessor.ts     | 208 +++++++++++++++++
+ 3 files changed, 462 insertions(+)
+
+## Diff
+diff --git a/plugins/verification/server/index.ts b/plugins/verification/server/index.ts
+index 086c280ae..48c4b3acb 100644
+--- a/plugins/verification/server/index.ts
++++ b/plugins/verification/server/index.ts
+@@ -1,12 +1,17 @@
+ import { PluginManager, Hook } from "@server/utils/PluginManager";
+ import config from "../plugin.json";
+ import verifications from "./api/verifications";
+ import "./policies";
++import { VerificationProcessor } from "./processors/VerificationProcessor";
+ 
+ PluginManager.add([
+   {
+     ...config,
+     type: Hook.API,
+     value: verifications,
+   },
++  {
++    type: Hook.Processor,
++    value: VerificationProcessor,
++  },
+ ]);
+diff --git a/plugins/verification/server/processors/VerificationProcessor.test.ts b/plugins/verification/server/processors/VerificationProcessor.test.ts
+new file mode 100644
+index 000000000..1eb400501
+--- /dev/null
++++ b/plugins/verification/server/processors/VerificationProcessor.test.ts
+@@ -0,0 +1,249 @@
++import { Document, DocumentVerification, Event } from "@server/models";
++import {
++  buildDocument,
++  buildDocumentVerification,
++  buildGroup,
++  buildTeam,
++  buildUser,
++} from "@server/test/factories";
++import type { DocumentEvent, GroupEvent, UserEvent } from "@server/types";
++import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
++import { VerificationRules } from "../VerificationRules";
++import { VerificationProcessor } from "./VerificationProcessor";
++
++/**
++ * Builds a Verified document whose hash matches its stored content.
++ *
++ * @returns the user, document and verification.
++ */
++async function setupVerified() {
++  const team = await buildTeam();
++  const user = await buildUser({ teamId: team.id });
++  const document = await buildDocument({ teamId: team.id, userId: user.id });
++  const stored = await Document.findByPk(document.id, { rejectOnEmpty: true });
++  const verification = await buildDocumentVerification({
++    teamId: team.id,
++    documentId: document.id,
++    ownerUserId: user.id,
++    status: VerificationStatus.Verified,
++    verifiedAt: new Date(),
++    verifiedById: user.id,
++    verifiedHash: VerificationRules.contentHash(stored),
++  });
++  return { team, user, document, verification };
++}
++
++function documentEvent(
++  name: "documents.update" | "documents.title_change",
++  document: Document,
++  actorId: string
++): DocumentEvent {
++  return {
++    name,
++    documentId: document.id,
++    collectionId: document.collectionId ?? "",
++    teamId: document.teamId,
++    actorId,
++    createdAt: new Date().toISOString(),
++    ip: "127.0.0.1",
++  };
++}
++
++async function reload(id: string) {
++  return DocumentVerification.findByPk(id, { rejectOnEmpty: true });
++}
++
++describe("VerificationProcessor", () => {
++  const processor = new VerificationProcessor();
++
++  it("unverifies when content changed after verification", async () => {
++    const { user, document, verification } = await setupVerified();
++    await document.update({
++      content: { type: "doc", content: [{ type: "paragraph" }] },
++    });
++
++    await processor.perform(
++      documentEvent("documents.update", document, user.id)
++    );
++
++    expect((await reload(verification.id)).status).toEqual(
++      VerificationStatus.Unverified
++    );
++    const event = await Event.findOne({
++      where: { name: "documents.unverify", documentId: document.id },
++    });
++    expect(event).not.toBeNull();
++  });
++
++  it("stays verified when a stale edit event arrives after a later verify", async () => {
++    const { user, document, verification } = await setupVerified();
++    await document.update({
++      content: { type: "doc", content: [{ type: "paragraph" }] },
++    });
++    const stored = await Document.findByPk(document.id, {
++      rejectOnEmpty: true,
++    });
++    await verification.update({
++      verifiedHash: VerificationRules.contentHash(stored),
++    });
++
++    await processor.perform(
++      documentEvent("documents.update", document, user.id)
++    );
++
++    expect((await reload(verification.id)).status).toEqual(
++      VerificationStatus.Verified
++    );
++  });
++
++  it("unverifies when the editor saves a batch after verify", async () => {
++    const { user, document, verification } = await setupVerified();
++    await document.update({
++      content: {
++        type: "doc",
++        content: [
++          { type: "paragraph", content: [{ type: "text", text: "late" }] },
++        ],
++      },
++    });
++
++    await processor.perform(
++      documentEvent("documents.update", document, user.id)
++    );
++
++    expect((await reload(verification.id)).status).toEqual(
++      VerificationStatus.Unverified
++    );
++  });
++
++  it("stays verified when only icon or fullWidth changed", async () => {
++    const { user, document, verification } = await setupVerified();
++    await document.update({ icon: "beer", fullWidth: true });
++
++    await processor.perform(
++      documentEvent("documents.update", document, user.id)
++    );
++
++    expect((await reload(verification.id)).status).toEqual(
++      VerificationStatus.Verified
++    );
++  });
++
++  it("unverifies on rename", async () => {
++    const { user, document, verification } = await setupVerified();
++    await document.update({ title: "A new title" });
++
++    await processor.perform(
++      documentEvent("documents.title_change", document, user.id)
++    );
++
++    expect((await reload(verification.id)).status).toEqual(
++      VerificationStatus.Unverified
++    );
++  });
++
++  it("keeps outdated on edit", async () => {
++    const { user, document, verification } = await setupVerified();
++    await verification.update({
++      status: VerificationStatus.Outdated,
++      outdatedAt: new Date(),
++      outdatedReasonKind: OutdatedReasonKind.Flag,
++      outdatedReasonText: "Old",
++      outdatedById: user.id,
++    });
++    await document.update({ title: "Changed" });
++
++    await processor.perform(
++      documentEvent("documents.update", document, user.id)
++    );
++
++    expect((await reload(verification.id)).status).toEqual(
++      VerificationStatus.Outdated
++    );
++  });
++
++  it("hands ownership to the backup group when the owner is suspended", async () => {
++    const { team, user, verification } = await setupVerified();
++    const group = await buildGroup({ teamId: team.id });
++    await verification.update({ backupGroupId: group.id });
++    const event: UserEvent = {
++      name: "users.suspend",
++      userId: user.id,
++      teamId: team.id,
++      actorId: user.id,
++      ip: "127.0.0.1",
++    };
++
++    await processor.perform(event);
++
++    const row = await reload(verification.id);
++    expect(row.ownerUserId).toBeNull();
++    expect(row.ownerGroupId).toEqual(group.id);
++    expect(row.backupGroupId).toBeNull();
++    expect(row.status).toEqual(VerificationStatus.Verified);
++    const events = await Event.findAll({
++      where: { name: "documents.owner_change", documentId: row.documentId },
++    });
++    expect(events).toHaveLength(1);
++  });
++
++  it("makes documents unowned and unverified when an owner without backup is deleted", async () => {
++    const team = await buildTeam();
++    const user = await buildUser({ teamId: team.id });
++    const rows: DocumentVerification[] = [];
++    for (let i = 0; i < 3; i++) {
++      const document = await buildDocument({
++        teamId: team.id,
++        userId: user.id,
++      });
++      const stored = await Document.findByPk(document.id, {
++        rejectOnEmpty: true,
++      });
++      rows.push(
++        await buildDocumentVerification({
++          teamId: team.id,
++          documentId: document.id,
++          ownerUserId: user.id,
++          status: VerificationStatus.Verified,
++          verifiedHash: VerificationRules.contentHash(stored),
++        })
++      );
++    }
++    const event: UserEvent = {
++      name: "users.delete",
++      userId: user.id,
++      teamId: team.id,
++      actorId: user.id,
++      ip: "127.0.0.1",
++    };
++
++    await processor.perform(event);
++
++    for (const row of rows) {
++      const updated = await reload(row.id);
++      expect(updated.isOwned).toBe(false);
++      expect(updated.unownedAt).not.toBeNull();
++      expect(updated.status).toEqual(VerificationStatus.Unverified);
++    }
++  });
++
++  it("clears only the backup when the backup group is deleted", async () => {
++    const { team, user, verification } = await setupVerified();
++    const group = await buildGroup({ teamId: team.id });
++    await verification.update({ backupGroupId: group.id });
++    const event: GroupEvent = {
++      name: "groups.delete",
++      modelId: group.id,
++      teamId: team.id,
++      actorId: user.id,
++      ip: "127.0.0.1",
++    };
++
++    await processor.perform(event);
++
++    const row = await reload(verification.id);
++    expect(row.backupGroupId).toBeNull();
++    expect(row.ownerUserId).toEqual(user.id);
++    expect(row.status).toEqual(VerificationStatus.Verified);
++  });
++});
+diff --git a/plugins/verification/server/processors/VerificationProcessor.ts b/plugins/verification/server/processors/VerificationProcessor.ts
+new file mode 100644
+index 000000000..85a748bed
+--- /dev/null
++++ b/plugins/verification/server/processors/VerificationProcessor.ts
+@@ -0,0 +1,208 @@
++import type { Transaction } from "sequelize";
++import { Document, DocumentVerification, Event } from "@server/models";
++import BaseProcessor from "@server/queues/processors/BaseProcessor";
++import { sequelize } from "@server/storage/database";
++import type {
++  DocumentEvent,
++  Event as TEvent,
++  GroupEvent,
++  UserEvent,
++} from "@server/types";
++import { VerificationStatus } from "../../shared/types";
++import { VerificationRules } from "../VerificationRules";
++import type { VerificationActor } from "../VerificationService";
++import { VerificationService } from "../VerificationService";
++
++/**
++ * Reacts to edits of Verified documents and to owners leaving the workspace.
++ */
++export class VerificationProcessor extends BaseProcessor {
++  static applicableEvents: TEvent["name"][] = [
++    "documents.update",
++    "documents.title_change",
++    "users.suspend",
++    "users.delete",
++    "groups.delete",
++  ];
++
++  /**
++   * Handles an applicable event.
++   *
++   * @param event the event to process.
++   */
++  async perform(event: TEvent) {
++    switch (event.name) {
++      case "documents.update":
++      case "documents.title_change":
++        return this.handleDocumentChange(event);
++      case "users.suspend":
++      case "users.delete":
++        return this.handleUserLeft(event);
++      case "groups.delete":
++        return this.handleGroupDeleted(event);
++      default:
++    }
++  }
++
++  private async handleDocumentChange(event: DocumentEvent) {
++    if (
++      event.name !== "documents.update" &&
++      event.name !== "documents.title_change"
++    ) {
++      return;
++    }
++
++    await sequelize.transaction(async (transaction) => {
++      const document = await Document.findByPk(event.documentId, {
++        transaction,
++      });
++      if (!document) {
++        return;
++      }
++
++      // Lock so that this runs one after the other with a concurrent verify.
++      const verification = await VerificationService.lockForDocument(
++        document,
++        transaction
++      );
++      if (verification.status !== VerificationStatus.Verified) {
++        return;
++      }
++
++      // Read again under the lock, the hash must match what is stored now.
++      const stored = await Document.findByPk(document.id, {
++        transaction,
++        rejectOnEmpty: true,
++      });
++      if (VerificationRules.contentHash(stored) === verification.verifiedHash) {
++        return;
++      }
++
++      verification.status = VerificationStatus.Unverified;
++      await verification.save({ transaction });
++      await this.emit(
++        "documents.unverify",
++        verification,
++        this.actorFor(event, transaction),
++        stored
++      );
++    });
++  }
++
++  private async handleUserLeft(event: UserEvent) {
++    if (event.name !== "users.suspend" && event.name !== "users.delete") {
++      return;
++    }
++
++    await sequelize.transaction(async (transaction) => {
++      const rows = await DocumentVerification.findAll({
++        where: { ownerUserId: event.userId, teamId: event.teamId },
++        transaction,
++        lock: transaction.LOCK.UPDATE,
++      });
++      const actor = this.actorFor(event, transaction);
++
++      for (const row of rows) {
++        await this.handOver(row, null, actor);
++      }
++    });
++  }
++
++  private async handleGroupDeleted(event: GroupEvent) {
++    if (event.name !== "groups.delete") {
++      return;
++    }
++
++    await sequelize.transaction(async (transaction) => {
++      const groupId = event.modelId;
++      const actor = this.actorFor(event, transaction);
++
++      const owned = await DocumentVerification.findAll({
++        where: { ownerGroupId: groupId, teamId: event.teamId },
++        transaction,
++        lock: transaction.LOCK.UPDATE,
++      });
++      for (const row of owned) {
++        await this.handOver(row, groupId, actor);
++      }
++
++      const backed = await DocumentVerification.findAll({
++        where: { backupGroupId: groupId, teamId: event.teamId },
++        transaction,
++        lock: transaction.LOCK.UPDATE,
++      });
++      for (const row of backed) {
++        row.backupGroupId = null;
++        await row.save({ transaction });
++      }
++    });
++  }
++
++  /**
++   * Moves a row to its Backup Owner, or makes it Unowned if there is none.
++   *
++   * @param row the verification state that lost its owner.
++   * @param deletedGroupId the group that was deleted, if any.
++   * @param actor the actor information.
++   */
++  private async handOver(
++    row: DocumentVerification,
++    deletedGroupId: string | null,
++    actor: VerificationActor
++  ) {
++    const backupGroupId =
++      row.backupGroupId && row.backupGroupId !== deletedGroupId
++        ? row.backupGroupId
++        : null;
++
++    if (!backupGroupId) {
++      row.backupGroupId = null;
++      await VerificationService.applyUnowned(row, actor);
++      return;
++    }
++
++    row.ownerUserId = null;
++    row.ownerGroupId = backupGroupId;
++    row.backupGroupId = null;
++    await row.save({ transaction: actor.transaction });
++
++    const document = await Document.findByPk(row.documentId, {
++      paranoid: false,
++      transaction: actor.transaction,
++      rejectOnEmpty: true,
++    });
++    await this.emit("documents.owner_change", row, actor, document);
++  }
++
++  private actorFor(
++    event: DocumentEvent | UserEvent | GroupEvent,
++    transaction: Transaction
++  ): VerificationActor {
++    return {
++      actorId: event.actorId ?? null,
++      teamId: event.teamId,
++      ip: event.ip ?? null,
++      transaction,
++    };
++  }
++
++  private async emit(
++    name: "documents.unverify" | "documents.owner_change",
++    verification: DocumentVerification,
++    actor: VerificationActor,
++    document: Pick<Document, "id" | "collectionId">
++  ) {
++    await Event.create(
++      {
++        name,
++        actorId: actor.actorId,
++        teamId: actor.teamId,
++        ip: actor.ip ?? null,
++        documentId: document.id,
++        collectionId: document.collectionId,
++        data: { status: verification.status },
++      },
++      { transaction: actor.transaction }
++    );
++  }
++}

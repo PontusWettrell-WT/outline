@@ -1,0 +1,653 @@
+# Review package: 309dd022f..HEAD
+
+## Commits
+commit ca840cdde99883d626003fee3e0e02dc25810470
+Author: PontusWettrell-WT <pontus.wettrell@winningtemp.com>
+Date:   Fri Dec 18 14:42:46 2026 +0100
+
+    feat(verification): add document verification and period models
+    
+    Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+
+## Files changed
+ plugins/verification/plugin.json                   |   6 +
+ plugins/verification/shared/types.ts               |  59 +++++++
+ ...20261218090000-create-document-verifications.js | 134 ++++++++++++++++
+ server/models/DocumentVerification.test.ts         |  60 +++++++
+ server/models/DocumentVerification.ts              | 178 +++++++++++++++++++++
+ server/models/VerificationPeriod.ts                |  63 ++++++++
+ server/models/index.ts                             |   4 +
+ server/test/factories.ts                           |  19 +++
+ 8 files changed, 523 insertions(+)
+
+## Diff
+diff --git a/plugins/verification/plugin.json b/plugins/verification/plugin.json
+new file mode 100644
+index 000000000..d67c151b1
+--- /dev/null
++++ b/plugins/verification/plugin.json
+@@ -0,0 +1,6 @@
++{
++  "id": "verification",
++  "name": "Verification",
++  "priority": 0,
++  "description": "Document ownership and verification."
++}
+diff --git a/plugins/verification/shared/types.ts b/plugins/verification/shared/types.ts
+new file mode 100644
+index 000000000..7f78fd169
+--- /dev/null
++++ b/plugins/verification/shared/types.ts
+@@ -0,0 +1,59 @@
++/** The verification status of a document. */
++export enum VerificationStatus {
++  Verified = "verified",
++  Unverified = "unverified",
++  Outdated = "outdated",
++}
++
++/** The reason a document was marked as outdated. */
++export enum OutdatedReasonKind {
++  Flag = "flag",
++  Expired = "expired",
++  Drift = "drift",
++}
++
++/** The workspace default verification period, in months. */
++export const DefaultVerificationPeriodMonths = 6;
++
++/** The shortest allowed verification period, in months. */
++export const MinVerificationPeriodMonths = 1;
++
++/** The longest allowed verification period, in months. */
++export const MaxVerificationPeriodMonths = 24;
++
++export interface VerificationPersonRef {
++  id: string;
++  name: string;
++}
++
++export type VerificationOwnerRef =
++  | { type: "user"; id: string; name: string }
++  | { type: "group"; id: string; name: string };
++
++export interface VerificationAbilities {
++  verify: boolean;
++  flag: boolean;
++  assign: boolean;
++  claim: boolean;
++  setPeriod: boolean;
++}
++
++export interface VerificationInfo {
++  documentId: string;
++  eligible: boolean;
++  status: VerificationStatus;
++  owner: VerificationOwnerRef | null;
++  backupOwner: VerificationPersonRef | null;
++  verifiedAt: string | null;
++  verifiedBy: VerificationPersonRef | null;
++  validUntil: string | null;
++  outdatedAt: string | null;
++  outdatedReason: {
++    kind: OutdatedReasonKind;
++    text: string | null;
++    by: VerificationPersonRef | null;
++  } | null;
++  periodMonths: number;
++  periodOverrideMonths: number | null;
++  abilities: VerificationAbilities;
++}
+diff --git a/server/migrations/20261218090000-create-document-verifications.js b/server/migrations/20261218090000-create-document-verifications.js
+new file mode 100644
+index 000000000..b3ef78870
+--- /dev/null
++++ b/server/migrations/20261218090000-create-document-verifications.js
+@@ -0,0 +1,134 @@
++"use strict";
++
++/** @type {import('sequelize-cli').Migration} */
++module.exports = {
++  async up(queryInterface, Sequelize) {
++    await queryInterface.sequelize.transaction(async (transaction) => {
++      await queryInterface.createTable(
++        "document_verifications",
++        {
++          id: {
++            type: Sequelize.UUID,
++            allowNull: false,
++            primaryKey: true,
++          },
++          teamId: {
++            type: Sequelize.UUID,
++            allowNull: false,
++            references: { model: "teams" },
++          },
++          documentId: {
++            type: Sequelize.UUID,
++            allowNull: false,
++            references: { model: "documents", key: "id" },
++            onDelete: "CASCADE",
++          },
++          // Users and groups are soft-deleted, so these intentionally do not cascade.
++          ownerUserId: {
++            type: Sequelize.UUID,
++            allowNull: true,
++            references: { model: "users" },
++          },
++          ownerGroupId: {
++            type: Sequelize.UUID,
++            allowNull: true,
++            references: { model: "groups" },
++          },
++          backupGroupId: {
++            type: Sequelize.UUID,
++            allowNull: true,
++            references: { model: "groups" },
++          },
++          status: {
++            type: Sequelize.STRING,
++            allowNull: false,
++            defaultValue: "unverified",
++          },
++          verifiedAt: { type: Sequelize.DATE, allowNull: true },
++          verifiedById: {
++            type: Sequelize.UUID,
++            allowNull: true,
++            references: { model: "users" },
++          },
++          verifiedHash: { type: Sequelize.STRING, allowNull: true },
++          outdatedAt: { type: Sequelize.DATE, allowNull: true },
++          outdatedReasonKind: { type: Sequelize.STRING, allowNull: true },
++          outdatedReasonText: { type: Sequelize.TEXT, allowNull: true },
++          outdatedById: {
++            type: Sequelize.UUID,
++            allowNull: true,
++            references: { model: "users" },
++          },
++          unownedAt: { type: Sequelize.DATE, allowNull: true },
++          periodMonths: { type: Sequelize.INTEGER, allowNull: true },
++          createdAt: { type: Sequelize.DATE, allowNull: false },
++          updatedAt: { type: Sequelize.DATE, allowNull: false },
++        },
++        { transaction }
++      );
++
++      await queryInterface.addIndex("document_verifications", ["documentId"], {
++        unique: true,
++        transaction,
++      });
++      await queryInterface.addIndex(
++        "document_verifications",
++        ["teamId", "status"],
++        { transaction }
++      );
++      await queryInterface.addIndex("document_verifications", ["ownerUserId"], {
++        transaction,
++      });
++      await queryInterface.addIndex(
++        "document_verifications",
++        ["ownerGroupId"],
++        { transaction }
++      );
++      await queryInterface.addIndex(
++        "document_verifications",
++        ["backupGroupId"],
++        { transaction }
++      );
++
++      await queryInterface.createTable(
++        "verification_periods",
++        {
++          id: {
++            type: Sequelize.UUID,
++            allowNull: false,
++            primaryKey: true,
++          },
++          teamId: {
++            type: Sequelize.UUID,
++            allowNull: false,
++            references: { model: "teams" },
++          },
++          collectionId: {
++            type: Sequelize.UUID,
++            allowNull: true,
++            references: { model: "collections", key: "id" },
++            onDelete: "CASCADE",
++          },
++          months: { type: Sequelize.INTEGER, allowNull: false },
++          createdAt: { type: Sequelize.DATE, allowNull: false },
++          updatedAt: { type: Sequelize.DATE, allowNull: false },
++        },
++        { transaction }
++      );
++
++      await queryInterface.sequelize.query(
++        `CREATE UNIQUE INDEX "verification_periods_team_id_collection_id" ON "verification_periods" ("teamId", "collectionId") NULLS NOT DISTINCT`,
++        { transaction }
++      );
++    });
++  },
++
++  async down(queryInterface) {
++    await queryInterface.sequelize.transaction(async (transaction) => {
++      await queryInterface.dropTable("verification_periods", { transaction });
++      await queryInterface.dropTable("document_verifications", {
++        transaction,
++      });
++    });
++  },
++};
+diff --git a/server/models/DocumentVerification.test.ts b/server/models/DocumentVerification.test.ts
+new file mode 100644
+index 000000000..fc93b6bc5
+--- /dev/null
++++ b/server/models/DocumentVerification.test.ts
+@@ -0,0 +1,60 @@
++import { VerificationStatus } from "plugins/verification/shared/types";
++import {
++  buildDocument,
++  buildDocumentVerification,
++  buildGroup,
++  buildUser,
++} from "@server/test/factories";
++import DocumentVerification from "./DocumentVerification";
++
++describe("DocumentVerification", () => {
++  it("enforces at most one owner", async () => {
++    const user = await buildUser();
++    const group = await buildGroup({ teamId: user.teamId });
++
++    await expect(
++      buildDocumentVerification({
++        teamId: user.teamId,
++        ownerUserId: user.id,
++        ownerGroupId: group.id,
++      })
++    ).rejects.toThrow();
++  });
++
++  it("rejects a period outside 1 to 24 months", async () => {
++    const document = await buildDocument();
++
++    await expect(
++      buildDocumentVerification({
++        teamId: document.teamId,
++        documentId: document.id,
++        periodMonths: 25,
++      })
++    ).rejects.toThrow();
++  });
++
++  it("findOrBuildForDocument returns an unsaved unverified row for a new document", async () => {
++    const document = await buildDocument();
++    const v = await DocumentVerification.findOrBuildForDocument(document);
++
++    expect(v.isNewRecord).toBe(true);
++    expect(v.documentId).toEqual(document.id);
++    expect(v.teamId).toEqual(document.teamId);
++    expect(v.status).toBe(VerificationStatus.Unverified);
++    expect(v.isOwned).toBe(false);
++  });
++
++  it("findOrBuildForDocument returns the stored row", async () => {
++    const document = await buildDocument();
++    const stored = await buildDocumentVerification({
++      teamId: document.teamId,
++      documentId: document.id,
++      status: VerificationStatus.Verified,
++    });
++
++    const found = await DocumentVerification.findOrBuildForDocument(document);
++    expect(found.id).toEqual(stored.id);
++    expect(found.isNewRecord).toBe(false);
++    expect(found.status).toBe(VerificationStatus.Verified);
++  });
++});
+diff --git a/server/models/DocumentVerification.ts b/server/models/DocumentVerification.ts
+new file mode 100644
+index 000000000..2391137e3
+--- /dev/null
++++ b/server/models/DocumentVerification.ts
+@@ -0,0 +1,178 @@
++import type {
++  InferAttributes,
++  InferCreationAttributes,
++  Transaction,
++} from "sequelize";
++import {
++  BeforeSave,
++  BelongsTo,
++  Column,
++  DataType,
++  Default,
++  ForeignKey,
++  Length,
++  Table,
++} from "sequelize-typescript";
++import {
++  MaxVerificationPeriodMonths,
++  MinVerificationPeriodMonths,
++  OutdatedReasonKind,
++  VerificationStatus,
++} from "plugins/verification/shared/types";
++import { ValidationError } from "@server/errors";
++import Document from "./Document";
++import Group from "./Group";
++import Team from "./Team";
++import User from "./User";
++import IdModel from "./base/IdModel";
++
++/**
++ * Ownership and verification state for a document. Rows are created lazily on
++ * the first write, a document without a row is unowned and unverified.
++ */
++@Table({
++  tableName: "document_verifications",
++  modelName: "document_verification",
++  paranoid: false,
++})
++class DocumentVerification extends IdModel<
++  InferAttributes<DocumentVerification>,
++  Partial<InferCreationAttributes<DocumentVerification>>
++> {
++  @Default(VerificationStatus.Unverified)
++  @Column(DataType.STRING)
++  status: VerificationStatus;
++
++  @Column(DataType.DATE)
++  verifiedAt: Date | null;
++
++  @Column(DataType.STRING)
++  verifiedHash: string | null;
++
++  @Column(DataType.DATE)
++  outdatedAt: Date | null;
++
++  @Column(DataType.STRING)
++  outdatedReasonKind: OutdatedReasonKind | null;
++
++  @Length({
++    max: 1000,
++    msg: `outdatedReasonText must be 1000 characters or less`,
++  })
++  @Column(DataType.TEXT)
++  outdatedReasonText: string | null;
++
++  @Column(DataType.DATE)
++  unownedAt: Date | null;
++
++  @Column(DataType.INTEGER)
++  periodMonths: number | null;
++
++  // getters
++
++  /** Whether a user or a group currently owns the document. */
++  get isOwned(): boolean {
++    return !!(this.ownerUserId || this.ownerGroupId);
++  }
++
++  // associations
++
++  @BelongsTo(() => Team, "teamId")
++  team: Team;
++
++  @ForeignKey(() => Team)
++  @Column(DataType.UUID)
++  teamId: string;
++
++  @BelongsTo(() => Document, "documentId")
++  document: Document;
++
++  @ForeignKey(() => Document)
++  @Column(DataType.UUID)
++  documentId: string;
++
++  @BelongsTo(() => User, "ownerUserId")
++  ownerUser: User | null;
++
++  @ForeignKey(() => User)
++  @Column(DataType.UUID)
++  ownerUserId: string | null;
++
++  @BelongsTo(() => Group, "ownerGroupId")
++  ownerGroup: Group | null;
++
++  @ForeignKey(() => Group)
++  @Column(DataType.UUID)
++  ownerGroupId: string | null;
++
++  @BelongsTo(() => Group, "backupGroupId")
++  backupGroup: Group | null;
++
++  @ForeignKey(() => Group)
++  @Column(DataType.UUID)
++  backupGroupId: string | null;
++
++  @BelongsTo(() => User, "verifiedById")
++  verifiedBy: User | null;
++
++  @ForeignKey(() => User)
++  @Column(DataType.UUID)
++  verifiedById: string | null;
++
++  @BelongsTo(() => User, "outdatedById")
++  outdatedBy: User | null;
++
++  @ForeignKey(() => User)
++  @Column(DataType.UUID)
++  outdatedById: string | null;
++
++  // hooks
++
++  @BeforeSave
++  static validateState(model: DocumentVerification) {
++    if (model.ownerUserId && model.ownerGroupId) {
++      throw ValidationError(
++        "A document can have either a user or a group as owner, not both"
++      );
++    }
++
++    if (
++      model.periodMonths !== null &&
++      model.periodMonths !== undefined &&
++      (!Number.isInteger(model.periodMonths) ||
++        model.periodMonths < MinVerificationPeriodMonths ||
++        model.periodMonths > MaxVerificationPeriodMonths)
++    ) {
++      throw ValidationError(
++        `periodMonths must be between ${MinVerificationPeriodMonths} and ${MaxVerificationPeriodMonths}`
++      );
++    }
++  }
++
++  // static methods
++
++  /**
++   * Finds the verification row for a document, or builds an unsaved one with
++   * default values when the document has none yet.
++   *
++   * @param document the document to find the verification state for.
++   * @param options optional transaction to run the query in.
++   * @returns the stored row, or an unsaved row with defaults.
++   */
++  static async findOrBuildForDocument(
++    document: Document,
++    options: { transaction?: Transaction } = {}
++  ): Promise<DocumentVerification> {
++    const [verification] = await this.findOrBuild({
++      where: { documentId: document.id },
++      defaults: {
++        teamId: document.teamId,
++        status: VerificationStatus.Unverified,
++      },
++      transaction: options.transaction,
++    });
++    return verification;
++  }
++}
++
++export default DocumentVerification;
+diff --git a/server/models/VerificationPeriod.ts b/server/models/VerificationPeriod.ts
+new file mode 100644
+index 000000000..411a45d0f
+--- /dev/null
++++ b/server/models/VerificationPeriod.ts
+@@ -0,0 +1,63 @@
++import type { InferAttributes, InferCreationAttributes } from "sequelize";
++import {
++  BeforeSave,
++  BelongsTo,
++  Column,
++  DataType,
++  ForeignKey,
++  Table,
++} from "sequelize-typescript";
++import {
++  MaxVerificationPeriodMonths,
++  MinVerificationPeriodMonths,
++} from "plugins/verification/shared/types";
++import { ValidationError } from "@server/errors";
++import Collection from "./Collection";
++import Team from "./Team";
++import IdModel from "./base/IdModel";
++
++/**
++ * A verification period, in whole months. The row with a null collectionId is
++ * the workspace default, other rows override it for a single collection.
++ */
++@Table({ tableName: "verification_periods", modelName: "verification_period" })
++class VerificationPeriod extends IdModel<
++  InferAttributes<VerificationPeriod>,
++  Partial<InferCreationAttributes<VerificationPeriod>>
++> {
++  @Column(DataType.INTEGER)
++  months: number;
++
++  // associations
++
++  @BelongsTo(() => Team, "teamId")
++  team: Team;
++
++  @ForeignKey(() => Team)
++  @Column(DataType.UUID)
++  teamId: string;
++
++  @BelongsTo(() => Collection, "collectionId")
++  collection?: Collection | null;
++
++  @ForeignKey(() => Collection)
++  @Column(DataType.UUID)
++  collectionId: string | null;
++
++  // hooks
++
++  @BeforeSave
++  static validatePeriod(model: VerificationPeriod) {
++    if (
++      !Number.isInteger(model.months) ||
++      model.months < MinVerificationPeriodMonths ||
++      model.months > MaxVerificationPeriodMonths
++    ) {
++      throw ValidationError(
++        `months must be between ${MinVerificationPeriodMonths} and ${MaxVerificationPeriodMonths}`
++      );
++    }
++  }
++}
++
++export default VerificationPeriod;
+diff --git a/server/models/index.ts b/server/models/index.ts
+index c4ac58fd1..2b87a550d 100644
+--- a/server/models/index.ts
++++ b/server/models/index.ts
+@@ -39,20 +39,24 @@ export { default as IntegrationAuthentication } from "./IntegrationAuthenticatio
+ export { default as Notification } from "./Notification";
+ 
+ export { default as OAuthAuthentication } from "./oauth/OAuthAuthentication";
+ 
+ export { default as OAuthAuthorizationCode } from "./oauth/OAuthAuthorizationCode";
+ 
+ export { default as OAuthClient } from "./oauth/OAuthClient";
+ 
+ export { default as Pin } from "./Pin";
+ 
++export { default as DocumentVerification } from "./DocumentVerification";
++
++export { default as VerificationPeriod } from "./VerificationPeriod";
++
+ export { default as Reaction } from "./Reaction";
+ 
+ export { default as Revision } from "./Revision";
+ 
+ export { default as SearchQuery } from "./SearchQuery";
+ 
+ export { default as Share } from "./Share";
+ 
+ export { default as ShareSubscription } from "./ShareSubscription";
+ 
+diff --git a/server/test/factories.ts b/server/test/factories.ts
+index 5dd4bd206..48b3bccb9 100644
+--- a/server/test/factories.ts
++++ b/server/test/factories.ts
+@@ -37,20 +37,21 @@ import {
+   IntegrationAuthentication,
+   Integration,
+   FileOperation,
+   WebhookSubscription,
+   WebhookDelivery,
+   ApiKey,
+   Subscription,
+   Notification,
+   SearchQuery,
+   Pin,
++  DocumentVerification,
+   Comment,
+   Import,
+   OAuthAuthorizationCode,
+   OAuthClient,
+   OAuthAuthentication,
+   Relationship,
+   Template,
+ } from "@server/models";
+ import { RelationshipType } from "@server/models/Relationship";
+ import { SearchQuerySource } from "@server/models/SearchQuery";
+@@ -852,20 +853,38 @@ export async function buildPin(overrides: Partial<Pin> = {}): Promise<Pin> {
+   if (!overrides.documentId) {
+     const document = await buildDocument({
+       teamId: overrides.teamId,
+     });
+     overrides.documentId = document.id;
+   }
+ 
+   return Pin.create(overrides);
+ }
+ 
++export async function buildDocumentVerification(
++  overrides: Partial<DocumentVerification> = {}
++): Promise<DocumentVerification> {
++  if (!overrides.teamId) {
++    const team = await buildTeam();
++    overrides.teamId = team.id;
++  }
++
++  if (!overrides.documentId) {
++    const document = await buildDocument({
++      teamId: overrides.teamId,
++    });
++    overrides.documentId = document.id;
++  }
++
++  return DocumentVerification.create(overrides);
++}
++
+ export async function buildOAuthClient(overrides: Partial<OAuthClient> = {}) {
+   if (overrides.teamId === undefined) {
+     const team = await buildTeam();
+     overrides.teamId = team.id;
+   }
+ 
+   if (!overrides.createdById && overrides.createdById !== null) {
+     const user = await buildUser({
+       teamId: overrides.teamId ?? undefined,
+     });

@@ -1,0 +1,116 @@
+<style>
+  .doc { background:#fff; color:#111319; border:1px solid #e3e6ea; border-radius:8px; padding:22px 28px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; margin-bottom:14px; }
+  .doc h1 { font-size:24px; margin:0 0 4px; font-weight:600; color:#111319; }
+  .meta { font-size:13px; color:#6b7280; margin-bottom:14px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .body-line { height:9px; background:#eceef1; border-radius:4px; margin:8px 0; }
+  .body-line.s { width:70%; }
+  .bar { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:6px; font-size:13px; margin:0 0 14px; }
+  .bar .grow { flex:1; }
+  .bar b { font-weight:600; }
+  .btn { font-size:12px; padding:5px 10px; border-radius:5px; border:1px solid #d0d4da; background:#fff; color:#111319; cursor:default; white-space:nowrap; }
+  .btn.primary { background:#0366d6; color:#fff; border-color:#0366d6; }
+  .ok   { background:#e8f6ee; color:#11633a; }
+  .unv  { background:#f3f4f6; color:#374151; }
+  .out  { background:#fdecea; color:#8a1c12; }
+  .pill { display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; }
+  .state-label { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#9aa1ab; margin:10px 0 4px; }
+  .dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
+</style>
+
+<h2>Where should the verification status show on a document?</h2>
+<p class="subtitle">Each option shows the same document in its three states: Verified, Unverified and Outdated. The layout follows Outline's document page: title, then the "updated by" line, then the text.</p>
+
+<div class="options">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Always a banner above the text</h3>
+      <p>Every document shows a coloured bar in every state, styled like the existing archived and deleted notices. It's impossible to miss, but even healthy documents carry a bar.</p>
+
+      <div class="state-label">Verified</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta">Anna Berg updated 2 days ago</div>
+        <div class="bar ok"><span>✓</span><span class="grow"><b>Verified</b> by Anna Berg on 12 Dec · Owner: Platform team · Valid until 12 Jun</span></div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+
+      <div class="state-label">Unverified (you are an owner)</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta">Erik Lund updated 5 minutes ago</div>
+        <div class="bar unv"><span>●</span><span class="grow"><b>Unverified.</b> Changed by Erik Lund since it was last verified. Owner: Platform team</span><span class="btn primary">Verify</span></div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+
+      <div class="state-label">Outdated (flagged by a reader)</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta">Anna Berg updated 4 months ago</div>
+        <div class="bar out"><span>!</span><span class="grow"><b>Outdated.</b> Sara Nyström flagged this: “The staging step was removed in November.” Owner: Platform team</span><span class="btn">Edit</span><span class="btn primary">Verify</span></div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Only a badge in the "updated by" line</h3>
+      <p>A small coloured badge sits next to "updated by". Clicking it opens details, the owner and the Verify and Flag buttons. It's quiet and takes no space, but an Outdated document is easy to read without noticing.</p>
+
+      <div class="state-label">Verified</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta"><span class="pill ok">✓ Verified</span> Anna Berg updated 2 days ago · Owner: Platform team</div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+
+      <div class="state-label">Unverified</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta"><span class="pill unv"><span class="dot" style="background:#9ca3af"></span> Unverified</span> Erik Lund updated 5 minutes ago · Owner: Platform team</div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+
+      <div class="state-label">Outdated</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta"><span class="pill out">! Outdated</span> Anna Berg updated 4 months ago · Owner: Platform team</div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>Badge always, banner only when Outdated</h3>
+      <p>Healthy and Unverified documents only show the badge, as in B. When there's reason to believe the document is wrong, a red banner with the reason appears above the text, as in A. It stays quiet when things are fine and is loud when readers should be careful.</p>
+
+      <div class="state-label">Verified</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta"><span class="pill ok">✓ Verified</span> Anna Berg updated 2 days ago · Owner: Platform team</div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+
+      <div class="state-label">Unverified</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta"><span class="pill unv"><span class="dot" style="background:#9ca3af"></span> Unverified</span> Erik Lund updated 5 minutes ago · Owner: Platform team</div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+
+      <div class="state-label">Outdated</div>
+      <div class="doc">
+        <h1>Deploying to production</h1>
+        <div class="meta"><span class="pill out">! Outdated</span> Anna Berg updated 4 months ago · Owner: Platform team</div>
+        <div class="bar out"><span>!</span><span class="grow"><b>This document may be wrong.</b> Sara Nyström flagged it: “The staging step was removed in November.”</span><span class="btn primary">Verify</span></div>
+        <div class="body-line"></div><div class="body-line s"></div>
+      </div>
+    </div>
+  </div>
+
+</div>
