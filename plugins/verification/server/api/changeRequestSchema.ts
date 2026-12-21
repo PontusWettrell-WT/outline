@@ -51,9 +51,7 @@ export const ChangeRequestsUpdateSchema = BaseSchema.extend({
       .optional(),
 
     /** The proposed document content, as ProseMirror JSON. */
-    content: z
-      .looseObject({ type: z.literal("doc") })
-      .optional(),
+    content: z.looseObject({ type: z.literal("doc") }).optional(),
 
     /** Why the change is proposed. */
     summary: z
@@ -160,4 +158,93 @@ export const ChangeRequestsRejectSchema = BaseSchema.extend({
 
 export type ChangeRequestsRejectReq = z.infer<
   typeof ChangeRequestsRejectSchema
+>;
+
+const ServiceTitle = z
+  .string()
+  .trim()
+  .min(1, { error: "The title is required" })
+  .max(DocumentValidation.maxTitleLength, {
+    error: `The title must be ${DocumentValidation.maxTitleLength} characters or less`,
+  });
+
+const ServiceSummary = z
+  .string()
+  .trim()
+  .min(1, { error: "A summary is required" })
+  .max(1000, { error: "The summary must be 1000 characters or less" });
+
+export const ChangeRequestsServiceDocumentSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to read. */
+    documentId: z.uuid(),
+  }),
+});
+
+export type ChangeRequestsServiceDocumentReq = z.infer<
+  typeof ChangeRequestsServiceDocumentSchema
+>;
+
+export const ChangeRequestsServiceCreateSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document to propose a change to. */
+    documentId: z.uuid(),
+
+    /** The name of the agent proposing the change. */
+    serviceName: z
+      .string()
+      .trim()
+      .min(1, { error: "The service name is required" })
+      .max(50, { error: "The service name must be 50 characters or less" }),
+
+    /** The proposed document title. */
+    title: ServiceTitle,
+
+    /** The proposed document text, as markdown. */
+    text: z.string(),
+
+    /** Why the change is proposed. */
+    summary: ServiceSummary,
+
+    /** The `hash` of the document the proposal is based on. */
+    baseHash: z.string().min(1),
+  }),
+});
+
+export type ChangeRequestsServiceCreateReq = z.infer<
+  typeof ChangeRequestsServiceCreateSchema
+>;
+
+export const ChangeRequestsServiceUpdateSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to replace the proposal of. */
+    id: z.uuid(),
+
+    /** The proposed document title. */
+    title: ServiceTitle,
+
+    /** The proposed document text, as markdown. */
+    text: z.string(),
+
+    /** Why the change is proposed. */
+    summary: ServiceSummary,
+
+    /** The `hash` of the document the proposal is based on. */
+    baseHash: z.string().min(1),
+  }),
+});
+
+export type ChangeRequestsServiceUpdateReq = z.infer<
+  typeof ChangeRequestsServiceUpdateSchema
+>;
+
+export const ChangeRequestsServiceWithdrawSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to withdraw. */
+    id: z.uuid(),
+  }),
+});
+
+export type ChangeRequestsServiceWithdrawReq = z.infer<
+  typeof ChangeRequestsServiceWithdrawSchema
 >;

@@ -22,6 +22,7 @@ import { VerificationService } from "../VerificationService";
 import { presentChangeRequest } from "../presenters/changeRequest";
 import { presentChangeRequestComment } from "../presenters/changeRequestComment";
 import * as T from "./changeRequestSchema";
+import { registerChangeRequestServiceRoutes } from "./changeRequestsService";
 
 const router = new Router();
 
@@ -406,5 +407,7 @@ router.post(
     };
   },
 );
+
+registerChangeRequestServiceRoutes(router);
 
 export default router;

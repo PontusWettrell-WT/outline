@@ -2,7 +2,7 @@ import { Node } from "prosemirror-model";
 import type { Transaction } from "sequelize";
 import { withTrailingNode } from "@shared/editor/lib/trailingNode";
 import type { ProsemirrorData } from "@shared/types";
-import { schema, serializer } from "@server/editor";
+import { parser, schema, serializer } from "@server/editor";
 import {
   AuthorizationError,
   DocumentConflictError,
@@ -37,6 +37,16 @@ export interface ChangeRequestDraftChanges {
   title?: string;
   content?: ProsemirrorData;
   summary?: string;
+}
+
+/** A proposal written by an agent. */
+export interface ChangeRequestServiceProposal {
+  title: string;
+  /** The proposed text, as markdown. */
+  text: string;
+  summary: string;
+  /** The hash of the document the proposal is based on. */
+  baseHash: string;
 }
 
 /** What is needed to act on a request: the request and what it belongs to. */
@@ -132,6 +142,157 @@ export class ChangeRequestService {
   }
 
   /**
+   * Opens a request written by an agent, directly as Open.
+   *
+   * @param document the document to propose a change to.
+   * @param serviceName the name of the agent.
+   * @param user the user of the agent's API key.
+   * @param proposal the proposal.
+   * @param actor the actor information.
+   * @returns the opened request.
+   * @throws ValidationError if the document is not eligible or the proposal
+   * makes no changes.
+   * @throws DocumentConflictError if the document differs from the base hash.
+   */
+  static async createFromService(
+    document: Document,
+    serviceName: string,
+    user: User,
+    proposal: ChangeRequestServiceProposal,
+    actor: VerificationActor,
+  ): Promise<ChangeRequest> {
+    if (!(await VerificationRules.isEligible(document))) {
+      throw ValidationError(
+        "Only published documents in shared collections can be changed by a request",
+      );
+    }
+
+    await VerificationService.lockForDocument(document, actor.transaction);
+    const stored = await Document.findByPk(document.id, {
+      transaction: actor.transaction,
+      rejectOnEmpty: true,
+    });
+    if (VerificationRules.contentHash(stored) !== proposal.baseHash) {
+      throw DocumentConflictError("The document changed since you read it");
+    }
+
+    const content = stored.content ?? (await DocumentHelper.toJSON(stored));
+    const now = new Date();
+    const request = await ChangeRequest.create(
+      {
+        teamId: stored.teamId,
+        documentId: stored.id,
+        authorUserId: null,
+        authorServiceName: serviceName,
+        createdById: user.id,
+        status: ChangeRequestStatus.Open,
+        summary: proposal.summary,
+        baseTitle: stored.title,
+        baseContent: content,
+        baseHash: proposal.baseHash,
+        title: proposal.title,
+        content: this.contentFromMarkdown(proposal.text),
+        submittedAt: now,
+        statusChangedAt: now,
+      },
+      { transaction: actor.transaction },
+    );
+
+    // Compare as stored, JSONB orders keys differently.
+    await request.reload({ transaction: actor.transaction });
+    this.assertChanged(request);
+
+    await this.emit("changeRequests.create", request, stored, actor);
+    return request;
+  }
+
+  /**
+   * Replaces the base and proposal of an agent's own request that is Open or
+   * needs a rebase, and opens it.
+   *
+   * @param request the request.
+   * @param user the user of the agent's API key, who created the request.
+   * @param proposal the new proposal.
+   * @param actor the actor information.
+   * @returns the Open request.
+   * @throws AuthorizationError if the request is not the agent's own.
+   * @throws ValidationError if the request is closed, the document is not
+   * eligible or the proposal makes no changes.
+   * @throws DocumentConflictError if the document differs from the base hash.
+   */
+  static async updateFromService(
+    request: ChangeRequest,
+    user: User,
+    proposal: ChangeRequestServiceProposal,
+    actor: VerificationActor,
+  ): Promise<ChangeRequest> {
+    const stored = await this.lockAndReload(request, actor);
+    this.assertServiceOwn(request, user);
+    if (
+      request.status !== ChangeRequestStatus.Open &&
+      request.status !== ChangeRequestStatus.NeedsRebase
+    ) {
+      throw ValidationError("This request can no longer be updated");
+    }
+    if (!(await VerificationRules.isEligible(stored))) {
+      throw ValidationError(
+        "This document can no longer receive change requests",
+      );
+    }
+    if (VerificationRules.contentHash(stored) !== proposal.baseHash) {
+      throw DocumentConflictError("The document changed since you read it");
+    }
+
+    const content = stored.content ?? (await DocumentHelper.toJSON(stored));
+    request.baseTitle = stored.title;
+    request.baseContent = content;
+    request.baseHash = proposal.baseHash;
+    request.title = proposal.title;
+    request.content = this.contentFromMarkdown(proposal.text);
+    request.summary = proposal.summary;
+    request.previousProposal = null;
+    request.status = ChangeRequestStatus.Open;
+    request.statusChangedAt = new Date();
+    await request.save({ transaction: actor.transaction });
+
+    await request.reload({ transaction: actor.transaction });
+    this.assertChanged(request);
+    return request;
+  }
+
+  /**
+   * Withdraws an agent's own request that is Open or needs a rebase.
+   *
+   * @param request the request.
+   * @param user the user of the agent's API key, who created the request.
+   * @param actor the actor information.
+   * @returns the withdrawn request.
+   * @throws AuthorizationError if the request is not the agent's own.
+   * @throws ValidationError if the request is closed.
+   */
+  static async withdrawFromService(
+    request: ChangeRequest,
+    user: User,
+    actor: VerificationActor,
+  ): Promise<ChangeRequest> {
+    const stored = await this.lockAndReload(request, actor);
+    this.assertServiceOwn(request, user);
+    if (
+      request.status !== ChangeRequestStatus.Open &&
+      request.status !== ChangeRequestStatus.NeedsRebase
+    ) {
+      throw ValidationError("This request can no longer be withdrawn");
+    }
+
+    request.status = ChangeRequestStatus.Withdrawn;
+    request.statusChangedAt = new Date();
+    await request.save({ transaction: actor.transaction });
+
+    await this.emit("changeRequests.withdraw", request, stored, actor);
+    return request;
+  }
+
+  /**
    * Submits a Draft for review by the Document Owner.
    *
    * @param request the Draft, loaded in the actor's transaction.
@@ -153,12 +314,7 @@ export class ChangeRequestService {
     if (!summary) {
       throw ValidationError("A summary is required");
     }
-    if (
-      VerificationRules.hashOf(request.title, request.content) ===
-      request.baseHash
-    ) {
-      throw ValidationError("Your proposal makes no changes");
-    }
+    this.assertChanged(request);
     if (VerificationRules.contentHash(stored) !== request.baseHash) {
       throw DocumentConflictError(
         "The document changed while you were writing",
@@ -233,7 +389,9 @@ export class ChangeRequestService {
     const stored = await this.lockAndReload(request, actor);
     this.assertAuthor(request, user);
     if (request.status !== ChangeRequestStatus.NeedsRebase) {
-      throw ValidationError("Only a request that needs an update can be updated");
+      throw ValidationError(
+        "Only a request that needs an update can be updated",
+      );
     }
 
     const content = stored.content ?? (await DocumentHelper.toJSON(stored));
@@ -630,6 +788,30 @@ export class ChangeRequestService {
     request.statusChangedAt = new Date();
     await request.save({ transaction: actor.transaction });
     await this.emit("changeRequests.needs_rebase", request, document, actor);
+  }
+
+  private static assertChanged(request: ChangeRequest) {
+    if (
+      VerificationRules.hashOf(request.title, request.content) ===
+      request.baseHash
+    ) {
+      throw ValidationError("Your proposal makes no changes");
+    }
+  }
+
+  /** Parses markdown the way an edit is saved, ready to store. */
+  private static contentFromMarkdown(text: string): ProsemirrorData {
+    const node = parser.parse(text);
+    if (!node) {
+      throw ValidationError("Invalid document content");
+    }
+    return withTrailingNode(ProsemirrorHelper.assignMissingIds(node)).toJSON();
+  }
+
+  private static assertServiceOwn(request: ChangeRequest, user: User) {
+    if (!request.authorServiceName || request.createdById !== user.id) {
+      throw AuthorizationError("This request was not created by this service");
+    }
   }
 
   private static assertAuthor(request: ChangeRequest, user: User) {
