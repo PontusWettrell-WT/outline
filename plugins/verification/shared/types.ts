@@ -77,3 +77,49 @@ export interface VerificationServiceItem {
   unownedAt: string | null;
   owners: VerificationServiceOwner[];
 }
+
+/** The number of days before expiry at which a verified document needs attention. */
+export const ExpiringSoonDays = 14;
+
+/** Why a document needs its owner's attention. */
+export enum AttentionKind {
+  Outdated = "outdated",
+  Expiring = "expiring",
+  Unverified = "unverified",
+}
+
+/** How the current user relates to a document they are responsible for. */
+export type MyDocumentOwnership =
+  | { kind: "user" }
+  | { kind: "group"; name: string }
+  | { kind: "backup"; name: string };
+
+/** A document the current user owns, as returned by `verifications.mine`. */
+export interface MyDocumentItem {
+  documentId: string;
+  title: string;
+  url: string;
+  collectionName: string;
+  status: VerificationStatus;
+  ownership: MyDocumentOwnership;
+  verifiedAt: string | null;
+  validUntil: string | null;
+  outdatedAt: string | null;
+  outdatedReason: VerificationInfo["outdatedReason"];
+  attention: AttentionKind | null;
+}
+
+/** The response of `verifications.mine`. */
+export interface MyDocumentsResponse {
+  attention: MyDocumentItem[];
+  documents: MyDocumentItem[];
+}
+
+/** A document with no owner, as returned by `verifications.unowned`. */
+export interface UnownedDocumentItem {
+  documentId: string;
+  title: string;
+  url: string;
+  collectionName: string;
+  unownedAt: string | null;
+}
