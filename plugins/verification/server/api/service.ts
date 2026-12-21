@@ -17,7 +17,7 @@ import pagination, {
   paginateQuery,
 } from "@server/routes/api/middlewares/pagination";
 import { AuthenticationType } from "@server/types";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import {
   DefaultVerificationPeriodMonths,
   VerificationStatus,
@@ -52,8 +52,8 @@ export function registerServiceRoutes(router: Router) {
     serviceKeyOnly,
     pagination(),
     validate(T.VerificationsServiceExpiredSchema),
-    async (ctx: APIContext<T.VerificationsServiceExpiredReq>) => {
-      const { user } = ctx.state.auth;
+    async (ctx: Context<T.VerificationsServiceExpiredReq>) => {
+      const { user } = ctx.auth;
 
       // The period is the document, collection, workspace or default period.
       const expired = Sequelize.literal(`
@@ -92,9 +92,9 @@ export function registerServiceRoutes(router: Router) {
     serviceKeyOnly,
     pagination(),
     validate(T.VerificationsServiceChangedSchema),
-    async (ctx: APIContext<T.VerificationsServiceChangedReq>) => {
+    async (ctx: Context<T.VerificationsServiceChangedReq>) => {
       const { since, kind } = ctx.input.body;
-      const { user } = ctx.state.auth;
+      const { user } = ctx.auth;
       const sinceDate = new Date(since);
 
       if (kind === "outdated") {
@@ -126,9 +126,9 @@ export function registerServiceRoutes(router: Router) {
     auth({ role: UserRole.Admin, type: AuthenticationType.API }),
     serviceKeyOnly,
     validate(T.VerificationsServiceInfoSchema),
-    async (ctx: APIContext<T.VerificationsServiceInfoReq>) => {
+    async (ctx: Context<T.VerificationsServiceInfoReq>) => {
       const { documentId } = ctx.input.body;
-      const { user } = ctx.state.auth;
+      const { user } = ctx.auth;
 
       const document = await Document.findOne({
         where: { id: documentId, teamId: user.teamId },
@@ -148,8 +148,8 @@ export function registerServiceRoutes(router: Router) {
     auth({ role: UserRole.Admin, type: AuthenticationType.API }),
     serviceKeyOnly,
     validate(T.VerificationsServiceAdminsSchema),
-    async (ctx: APIContext<T.VerificationsServiceAdminsReq>) => {
-      const { user } = ctx.state.auth;
+    async (ctx: Context<T.VerificationsServiceAdminsReq>) => {
+      const { user } = ctx.auth;
 
       const admins = await User.findAll({
         where: {
@@ -174,13 +174,13 @@ export function registerServiceRoutes(router: Router) {
     serviceKeyOnly,
     validate(T.VerificationsMarkOutdatedSchema),
     transaction(),
-    async (ctx: APIContext<T.VerificationsMarkOutdatedReq>) => {
+    async (ctx: Context<T.VerificationsMarkOutdatedReq>) => {
       const { documentId, reasonKind, reasonText } = ctx.input.body;
-      const { user } = ctx.state.auth;
+      const { user } = ctx.auth;
 
       const document = await Document.findOne({
         where: { id: documentId, teamId: user.teamId },
-        transaction: ctx.state.transaction,
+        transaction: ctx.transaction,
       });
       if (!document || !(await VerificationRules.isEligible(document))) {
         throw NotFoundError("Document could not be found");
@@ -188,7 +188,7 @@ export function registerServiceRoutes(router: Router) {
 
       const verification = await VerificationService.lockForDocument(
         document,
-        ctx.state.transaction
+        ctx.transaction
       );
       await VerificationService.markOutdated(
         verification,
@@ -212,8 +212,8 @@ export function registerServiceRoutes(router: Router) {
  * @param next the next middleware.
  * @throws AuthorizationError if the credential is not a scoped service key.
  */
-async function serviceKeyOnly(ctx: APIContext, next: Next) {
-  const { type, scope } = ctx.state.auth;
+async function serviceKeyOnly(ctx: Context, next: Next) {
+  const { type, scope } = ctx.auth;
   const scoped =
     type === AuthenticationType.API &&
     !!scope &&
@@ -239,7 +239,7 @@ interface ServiceQuery {
  * Responds with a page of service items for eligible documents of the team
  * whose verification state matches the query.
  */
-async function respondWithItems(ctx: APIContext, query: ServiceQuery) {
+async function respondWithItems(ctx: Context, query: ServiceQuery) {
   const options = {
     where: { ...query.where, teamId: query.teamId },
     include: [

@@ -11,7 +11,7 @@ import {
   VerificationPeriod,
 } from "@server/models";
 import { sequelize } from "@server/storage/database";
-import type { APIContext, AuthenticationType } from "@server/types";
+import type { Context, AuthenticationType } from "@server/types";
 import {
   DefaultVerificationPeriodMonths,
   OutdatedReasonKind,
@@ -61,14 +61,14 @@ export class VerificationService {
    * @param ctx the API context, which must have a transaction.
    * @returns the actor information.
    */
-  static actorFromContext(ctx: APIContext): VerificationActor {
-    const { user, type } = ctx.state.auth;
+  static actorFromContext(ctx: Context): VerificationActor {
+    const { user, type } = ctx.auth;
     return {
       actorId: user.id,
       teamId: user.teamId,
       ip: ctx.request.ip,
       authType: type ?? null,
-      transaction: ctx.state.transaction,
+      transaction: ctx.transaction,
     };
   }
 

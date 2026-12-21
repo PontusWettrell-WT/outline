@@ -7,7 +7,7 @@ import validate from "@server/middlewares/validate";
 import { Collection, Document, DocumentVerification } from "@server/models";
 import { authorize } from "@server/policies";
 import { AuthenticationType } from "@server/types";
-import type { APIContext } from "@server/types";
+import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { presentVerification } from "../presenters/verification";
 import { VerificationRules } from "../VerificationRules";
@@ -23,9 +23,9 @@ router.post(
   "verifications.info",
   auth(),
   validate(T.VerificationsInfoSchema),
-  async (ctx: APIContext<T.VerificationsInfoReq>) => {
+  async (ctx: Context<T.VerificationsInfoReq>) => {
     const { documentId } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
 
     const document = await Document.findByPk(documentId, {
       userId: user.id,
@@ -47,10 +47,10 @@ router.post(
   auth(),
   validate(T.VerificationsAssignSchema),
   transaction(),
-  async (ctx: APIContext<T.VerificationsAssignReq>) => {
+  async (ctx: Context<T.VerificationsAssignReq>) => {
     const { documentId, ownerUserId, ownerGroupId, backupGroupId } =
       ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
 
     const document = await loadEligibleDocument(
       ctx,
@@ -59,7 +59,7 @@ router.post(
     );
     const verification = await VerificationService.lockForDocument(
       document,
-      ctx.state.transaction
+      ctx.transaction
     );
     await VerificationService.assign(
       verification,
@@ -79,9 +79,9 @@ router.post(
   auth(),
   validate(T.VerificationsClaimSchema),
   transaction(),
-  async (ctx: APIContext<T.VerificationsClaimReq>) => {
+  async (ctx: Context<T.VerificationsClaimReq>) => {
     const { documentId, groupId } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
 
     const document = await loadEligibleDocument(
       ctx,
@@ -90,7 +90,7 @@ router.post(
     );
     const verification = await VerificationService.lockForDocument(
       document,
-      ctx.state.transaction
+      ctx.transaction
     );
     await VerificationService.claim(
       verification,
@@ -112,14 +112,14 @@ router.post(
   auth({ type: AuthenticationType.APP }),
   validate(T.VerificationsVerifySchema),
   transaction(),
-  async (ctx: APIContext<T.VerificationsVerifyReq>) => {
+  async (ctx: Context<T.VerificationsVerifyReq>) => {
     const { documentId } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
 
     const document = await loadEligibleDocument(ctx, documentId, "read");
     const verification = await VerificationService.lockForDocument(
       document,
-      ctx.state.transaction
+      ctx.transaction
     );
     await VerificationService.verify(
       verification,
@@ -140,9 +140,9 @@ router.post(
   rateLimiter(RateLimiterStrategy.TenPerHour),
   validate(T.VerificationsFlagSchema),
   transaction(),
-  async (ctx: APIContext<T.VerificationsFlagReq>) => {
+  async (ctx: Context<T.VerificationsFlagReq>) => {
     const { documentId, reason } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
 
     const document = await loadEligibleDocument(
       ctx,
@@ -151,7 +151,7 @@ router.post(
     );
     const verification = await VerificationService.lockForDocument(
       document,
-      ctx.state.transaction
+      ctx.transaction
     );
     await VerificationService.flag(
       verification,
@@ -171,9 +171,9 @@ router.post(
   "verifications.periods",
   auth(),
   validate(T.VerificationsPeriodsSchema),
-  async (ctx: APIContext<T.VerificationsPeriodsReq>) => {
+  async (ctx: Context<T.VerificationsPeriodsReq>) => {
     const { collectionId } = ctx.input.body;
-    const { user } = ctx.state.auth;
+    const { user } = ctx.auth;
 
     if (collectionId) {
       const collection = await Collection.findByPk(collectionId, {
@@ -197,10 +197,10 @@ router.post(
   auth(),
   validate(T.VerificationsSetPeriodSchema),
   transaction(),
-  async (ctx: APIContext<T.VerificationsSetPeriodReq>) => {
+  async (ctx: Context<T.VerificationsSetPeriodReq>) => {
     const { documentId, collectionId, months } = ctx.input.body;
-    const { user } = ctx.state.auth;
-    const { transaction } = ctx.state;
+    const { user } = ctx.auth;
+    const { transaction } = ctx;
     const actor = VerificationService.actorFromContext(ctx);
 
     if (documentId) {
@@ -262,7 +262,7 @@ router.post(
  * @throws ValidationError if the document is not eligible.
  */
 async function loadEligibleDocument(
-  ctx: APIContext,
+  ctx: Context,
   documentId: string,
   ability:
     | "read"
@@ -270,10 +270,10 @@ async function loadEligibleDocument(
     | "verificationClaim"
     | "verificationFlag"
 ): Promise<Document> {
-  const { user } = ctx.state.auth;
+  const { user } = ctx.auth;
   const document = await Document.findByPk(documentId, {
     userId: user.id,
-    transaction: ctx.state.transaction,
+    transaction: ctx.transaction,
     rejectOnEmpty: true,
   });
   authorize(user, ability, document);
