@@ -211,3 +211,21 @@ export const VerificationsUnownedSchema = BaseSchema.extend({
 export type VerificationsUnownedReq = z.infer<
   typeof VerificationsUnownedSchema
 >;
+
+export const VerificationsCoverageSchema = BaseSchema.extend({
+  body: z
+    .object({
+      /** The collection to compute coverage for. */
+      collectionId: z.uuid().optional(),
+
+      /** The document to compute coverage below. */
+      documentId: z.uuid().optional(),
+    })
+    .refine((body) => !!body.collectionId !== !!body.documentId, {
+      error: "Provide either collectionId or documentId",
+    }),
+});
+
+export type VerificationsCoverageReq = z.infer<
+  typeof VerificationsCoverageSchema
+>;

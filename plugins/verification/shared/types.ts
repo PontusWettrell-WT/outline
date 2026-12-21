@@ -148,3 +148,19 @@ export interface UnownedDocumentItem {
   unownedAt: string | null;
   openChangeRequestCount: number;
 }
+
+export interface VerificationCoverageItem {
+  id: string;
+  title: string;
+  url: string;
+  status: VerificationStatus;
+}
+
+export interface VerificationCoverage {
+  verified: number;
+  total: number;
+  /** The first not-verified pages in tree order, capped. */
+  notVerified: VerificationCoverageItem[];
+  /** The full number of not-verified pages, may exceed notVerified.length. */
+  notVerifiedCount: number;
+}

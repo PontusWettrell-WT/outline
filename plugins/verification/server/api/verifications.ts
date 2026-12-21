@@ -41,6 +41,7 @@ import {
   listedDocumentAttributes,
 } from "../queries";
 import { presentVerification } from "../presenters/verification";
+import { computeCoverage } from "../coverage";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
 import { registerServiceRoutes } from "./service";
@@ -69,6 +70,42 @@ router.post(
 
     ctx.body = {
       data: await presentVerification(verification, document, user),
+    };
+  }
+);
+
+router.post(
+  "verifications.coverage",
+  auth(),
+  validate(T.VerificationsCoverageSchema),
+  async (ctx: Context<T.VerificationsCoverageReq>) => {
+    const { collectionId, documentId } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    let collection: Collection | null;
+    if (documentId) {
+      const document = await Document.findByPk(documentId, {
+        userId: user.id,
+        rejectOnEmpty: true,
+      });
+      authorize(user, "read", document);
+      collection = document.collectionId
+        ? await Collection.findByPk(document.collectionId, {
+            userId: user.id,
+          })
+        : null;
+    } else {
+      collection = await Collection.findByPk(collectionId!, {
+        userId: user.id,
+        rejectOnEmpty: true,
+      });
+      authorize(user, "read", collection);
+    }
+
+    ctx.body = {
+      data: collection
+        ? await computeCoverage(collection, documentId ?? null, user)
+        : { verified: 0, total: 0, notVerified: [], notVerifiedCount: 0 },
     };
   }
 );
