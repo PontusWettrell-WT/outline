@@ -31,10 +31,9 @@ function MyDocuments() {
   const [verifyingId, setVerifyingId] = React.useState<string>();
 
   React.useEffect(() => {
-    void refresh();
     // Refresh once when the page opens.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void refresh();
+  }, [refresh]);
 
   const handleVerify = React.useCallback(
     async (documentId: string) => {
@@ -43,8 +42,11 @@ function MyDocuments() {
         await client.post("/verifications.verify", { documentId });
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("Request failed"));
-      } finally {
+      }
+
+      try {
         await refresh();
+      } finally {
         setVerifyingId(undefined);
       }
     },

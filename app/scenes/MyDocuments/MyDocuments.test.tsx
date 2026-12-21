@@ -197,16 +197,15 @@ describe("MyDocuments", () => {
   it("filters the table by status", async () => {
     setup({
       attention: [],
-      documents: [
-        makeItem({ documentId: "a", title: "Alpha" }),
-        outdated,
-        unverified,
-      ],
+      documents: [outdated, unverified],
     });
     const { container, unmount } = await renderPage();
-    const select = container.querySelector("select") as HTMLSelectElement;
+    const select = container.querySelector<HTMLSelectElement>("select");
+    if (!select) {
+      throw new Error("select not found");
+    }
 
-    expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(2);
 
     await act(async () => {
       select.value = VerificationStatus.Outdated;
@@ -216,6 +215,14 @@ describe("MyDocuments", () => {
     const rows = container.querySelectorAll("tbody tr");
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain("Pricing");
+
+    await act(async () => {
+      select.value = VerificationStatus.Verified;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(0);
+    expect(container.textContent).toContain("No documents match this filter.");
     await unmount();
   });
 

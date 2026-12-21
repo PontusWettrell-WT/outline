@@ -2,8 +2,8 @@ import { observer } from "mobx-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import styled from "styled-components";
 import { toast } from "sonner";
+import styled from "styled-components";
 import { s } from "@shared/styles";
 import type { UnownedDocumentItem } from "../../../../plugins/verification/shared/types";
 import Button from "~/components/Button";
@@ -37,6 +37,7 @@ export function UnownedDocuments({ onAssigned }: Props) {
   const [items, setItems] = React.useState<UnownedDocumentItem[]>([]);
   const [hasMore, setHasMore] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const offset = React.useRef(0);
 
@@ -50,7 +51,9 @@ export function UnownedDocuments({ onAssigned }: Props) {
       setItems((prev) => [...prev, ...res.data]);
       setHasMore(res.data.length === PAGE_SIZE);
       setLoaded(true);
+      setFailed(false);
     } catch (err) {
+      setFailed(true);
       toast.error(err instanceof Error ? err.message : t("Request failed"));
     } finally {
       setLoading(false);
@@ -63,6 +66,7 @@ export function UnownedDocuments({ onAssigned }: Props) {
 
   const handleLoadMore = React.useCallback(() => {
     setLoading(true);
+    setFailed(false);
     void loadMore();
   }, [loadMore]);
 
@@ -77,6 +81,16 @@ export function UnownedDocuments({ onAssigned }: Props) {
 
   return (
     <>
+      {failed && !loaded ? (
+        <>
+          <Text as="p" type="secondary">
+            {t("Could not load unowned documents.")}
+          </Text>
+          <Button onClick={handleLoadMore} disabled={loading} neutral>
+            {t("Try again")}
+          </Button>
+        </>
+      ) : null}
       {loaded && !items.length ? (
         <Text as="p" type="secondary">
           {t("There are no unowned documents.")}
@@ -128,7 +142,14 @@ const UnownedRow = React.memo(function UnownedRow({
       </Main>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger>
-          <Button neutral>{t("Assign")}</Button>
+          <Button
+            aria-label={t("Assign an owner to {{ title }}", {
+              title: item.title,
+            })}
+            neutral
+          >
+            {t("Assign")}
+          </Button>
         </PopoverTrigger>
         <PopoverContent width={340} aria-label={t("Assign owner")} align="end">
           <AssignContent documentId={item.documentId} onAssigned={onAssigned} />

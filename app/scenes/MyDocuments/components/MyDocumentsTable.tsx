@@ -8,6 +8,7 @@ import type {
   MyDocumentItem,
   MyDocumentOwnership,
 } from "../../../../plugins/verification/shared/types";
+import Text from "~/components/Text";
 import Time from "~/components/Time";
 import { StatusPill } from "./StatusPill";
 
@@ -72,6 +73,11 @@ export function MyDocumentsTable({ items }: Props) {
           ))}
         </tbody>
       </Table>
+      {!visible.length ? (
+        <Text as="p" type="secondary">
+          {t("No documents match this filter.")}
+        </Text>
+      ) : null}
     </>
   );
 }

@@ -82,7 +82,12 @@ const AttentionRow = React.memo(function AttentionRow({
         </Text>
       </Main>
       <StatusPill status={item.status} />
-      <Button onClick={handleVerify} disabled={verifying} neutral>
+      <Button
+        onClick={handleVerify}
+        disabled={verifying}
+        aria-label={t("Verify {{ title }}", { title: item.title })}
+        neutral
+      >
         {t("Verify")}
       </Button>
     </Row>
