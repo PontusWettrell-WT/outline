@@ -1,0 +1,88 @@
+import * as React from "react";
+import { toast } from "sonner";
+import type { ChangeRequestItem } from "../../../plugins/verification/shared/changeRequests";
+import { refreshMyDocuments } from "~/components/Verification/useMyDocuments";
+import { client } from "~/utils/ApiClient";
+import { ConflictError } from "~/utils/errors";
+
+export type ChangeRequestAction =
+  | "update"
+  | "submit"
+  | "withdraw"
+  | "rebase"
+  | "accept"
+  | "reject";
+
+/** Actions that change what My documents lists. */
+const REFRESHING_ACTIONS: ChangeRequestAction[] = [
+  "submit",
+  "withdraw",
+  "accept",
+  "reject",
+];
+
+export type PerformChangeRequestAction = (
+  action: ChangeRequestAction,
+  body?: object
+) => Promise<ChangeRequestItem | null>;
+
+/**
+ * Loads a change request and performs actions on it.
+ *
+ * @param id the ID of the change request.
+ * @returns the request, a load error, `perform` to run an action, whether the
+ * last action failed with a conflict, and `reload`.
+ */
+export function useChangeRequest(id: string) {
+  const [request, setRequest] = React.useState<ChangeRequestItem>();
+  const [error, setError] = React.useState<Error>();
+  const [conflict, setConflict] = React.useState(false);
+
+  const reload = React.useCallback(async () => {
+    try {
+      const res = await client.post<{ data: ChangeRequestItem }>(
+        "/changeRequests.info",
+        { id }
+      );
+      setRequest(res.data);
+      setError(undefined);
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+    }
+  }, [id]);
+
+  React.useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const perform = React.useCallback<PerformChangeRequestAction>(
+    async (action, body) => {
+      setConflict(false);
+      try {
+        const res = await client.post<{ data?: ChangeRequestItem }>(
+          `/changeRequests.${action}`,
+          { id, ...body }
+        );
+        if (REFRESHING_ACTIONS.includes(action)) {
+          void refreshMyDocuments();
+        }
+        if (!res.data) {
+          return null;
+        }
+        setRequest(res.data);
+        return res.data;
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          // The caller shows the conflict in place, with a way to resolve it.
+          setConflict(true);
+        } else {
+          toast.error(err instanceof Error ? err.message : String(err));
+        }
+        return null;
+      }
+    },
+    [id]
+  );
+
+  return { request, error, conflict, perform, reload };
+}

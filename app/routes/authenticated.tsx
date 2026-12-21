@@ -20,6 +20,7 @@ import {
   archivePath,
   draftsPath,
   myDocumentsPath,
+  changeRequestPath,
   homePath,
   searchPath,
   settingsPath,
@@ -93,6 +94,11 @@ function AuthenticatedRoutes() {
                 exact
                 path={myDocumentsPath()}
                 component={Scenes.MyDocuments.Component}
+              />
+              <Route
+                exact
+                path={changeRequestPath(":id")}
+                component={Scenes.ChangeRequest.Component}
               />
               {can.createDocument && (
                 <Route

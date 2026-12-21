@@ -13,6 +13,7 @@ import {
   BadGatewayError,
   BadRequestError,
   ClientClosedRequestError,
+  ConflictError,
   NetworkError,
   NotFoundError,
   OfflineError,
@@ -378,6 +379,10 @@ class ApiClient {
 
     if (status === 503 || status === 504) {
       return new ServiceUnavailableError(message);
+    }
+
+    if (status === 409) {
+      return new ConflictError(message);
     }
 
     if (status === 422) {

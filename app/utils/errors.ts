@@ -57,6 +57,11 @@ export class ClientClosedRequestError extends Error {
   name = "ClientClosedRequestError";
 }
 
+/** Error thrown when the request conflicts with the current state of the resource. */
+export class ConflictError extends Error {
+  name = "ConflictError";
+}
+
 /** Error thrown when a request fails for a generic reason. */
 export class RequestError extends Error {
   name = "RequestError";

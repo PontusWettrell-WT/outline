@@ -51,6 +51,26 @@ export function myDocumentsPath(): string {
 }
 
 /**
+ * Returns the path to a change request.
+ *
+ * @param id the ID of the change request.
+ * @returns the change request path.
+ */
+export function changeRequestPath(id: string): string {
+  return `/change-requests/${id}`;
+}
+
+/**
+ * Returns the path to the change requests of a document.
+ *
+ * @param document the document.
+ * @returns the document change requests path.
+ */
+export function documentChangeRequestsPath(document: Document): string {
+  return `${documentPath(document)}/change-requests`;
+}
+
+/**
  * Returns the path to the archive screen.
  *
  * @returns the archive path.
