@@ -10,6 +10,7 @@ import {
 } from "@server/errors";
 import {
   ChangeRequest,
+  ChangeRequestComment,
   Document,
   DocumentVerification,
   Event,
@@ -140,6 +141,7 @@ export class ChangeRequestService {
     user: User,
     actor: VerificationActor,
   ): Promise<ChangeRequest> {
+    const stored = await this.lockAndReload(request, actor);
     this.assertEditableDraft(request, user);
 
     const summary = request.summary?.trim();
@@ -152,14 +154,6 @@ export class ChangeRequestService {
     ) {
       throw ValidationError("Your proposal makes no changes");
     }
-
-    const stored = await Document.findByPk(request.documentId, {
-      transaction: actor.transaction,
-      rejectOnEmpty: true,
-    });
-    await VerificationService.lockForDocument(stored, actor.transaction);
-    // Read again now that the document is locked.
-    await stored.reload({ transaction: actor.transaction });
     if (VerificationRules.contentHash(stored) !== request.baseHash) {
       throw DocumentConflictError(
         "The document changed while you were writing",
@@ -176,6 +170,123 @@ export class ChangeRequestService {
 
     await this.emit("changeRequests.create", request, stored, actor);
     return request;
+  }
+
+  /**
+   * Withdraws a request. A Draft that was never submitted is deleted instead.
+   *
+   * @param request the request.
+   * @param user the person withdrawing, who must be its author.
+   * @param actor the actor information.
+   * @returns the withdrawn request, or null if it was deleted.
+   * @throws ValidationError if the request is already closed.
+   */
+  static async withdraw(
+    request: ChangeRequest,
+    user: User,
+    actor: VerificationActor,
+  ): Promise<ChangeRequest | null> {
+    const stored = await this.lockAndReload(request, actor);
+    this.assertAuthor(request, user);
+    if (
+      request.status !== ChangeRequestStatus.Draft &&
+      request.status !== ChangeRequestStatus.Open &&
+      request.status !== ChangeRequestStatus.NeedsRebase
+    ) {
+      throw ValidationError("This request can no longer be withdrawn");
+    }
+
+    if (!request.isSubmitted) {
+      await request.destroy({ transaction: actor.transaction });
+      return null;
+    }
+
+    request.status = ChangeRequestStatus.Withdrawn;
+    request.statusChangedAt = new Date();
+    await request.save({ transaction: actor.transaction });
+
+    await this.emit("changeRequests.withdraw", request, stored, actor);
+    return request;
+  }
+
+  /**
+   * Starts updating a request that needs a rebase. The earlier proposal is
+   * kept for reference, and the base and proposal become the document as it
+   * is stored now. The request is a Draft until it is submitted again.
+   *
+   * @param request the request.
+   * @param user the person updating, who must be its author.
+   * @param actor the actor information.
+   * @returns the request as a Draft.
+   * @throws ValidationError if the request does not need a rebase.
+   */
+  static async rebase(
+    request: ChangeRequest,
+    user: User,
+    actor: VerificationActor,
+  ): Promise<ChangeRequest> {
+    const stored = await this.lockAndReload(request, actor);
+    this.assertAuthor(request, user);
+    if (request.status !== ChangeRequestStatus.NeedsRebase) {
+      throw ValidationError("Only a request that needs an update can be updated");
+    }
+
+    const content = stored.content ?? (await DocumentHelper.toJSON(stored));
+    request.previousProposal = {
+      title: request.title,
+      content: request.content,
+      baseTitle: request.baseTitle,
+      baseContent: request.baseContent,
+    };
+    request.baseTitle = stored.title;
+    request.baseContent = content;
+    request.baseHash = VerificationRules.hashOf(stored.title, content);
+    request.title = stored.title;
+    request.content = content;
+    request.status = ChangeRequestStatus.Draft;
+    await request.save({ transaction: actor.transaction });
+    return request;
+  }
+
+  /**
+   * Adds a comment to a request. Closed requests can be discussed, Drafts
+   * cannot.
+   *
+   * @param request the request, which the user can see.
+   * @param user the commenter.
+   * @param text the comment, already trimmed.
+   * @param actor the actor information.
+   * @returns the comment.
+   * @throws ValidationError if the request is a Draft.
+   */
+  static async comment(
+    request: ChangeRequest,
+    user: User,
+    text: string,
+    actor: VerificationActor,
+  ): Promise<ChangeRequestComment> {
+    if (request.status === ChangeRequestStatus.Draft) {
+      throw ValidationError("A Draft cannot be commented on");
+    }
+
+    const comment = await ChangeRequestComment.create(
+      {
+        teamId: request.teamId,
+        changeRequestId: request.id,
+        userId: user.id,
+        text,
+      },
+      { transaction: actor.transaction },
+    );
+    const document = await Document.findByPk(request.documentId, {
+      transaction: actor.transaction,
+      rejectOnEmpty: true,
+    });
+
+    await this.emit("changeRequests.comment", request, document, actor, {
+      commentId: comment.id,
+    });
+    return comment;
   }
 
   /**
@@ -295,10 +406,35 @@ export class ChangeRequestService {
     );
   }
 
-  private static assertEditableDraft(request: ChangeRequest, user: User) {
+  /**
+   * Takes the document lock, then reads the request again with a row lock, so
+   * a concurrent change to its status is seen before it is checked.
+   *
+   * @returns the document as stored, read after the lock was taken.
+   */
+  private static async lockAndReload(
+    request: ChangeRequest,
+    actor: VerificationActor,
+  ): Promise<Document> {
+    const { transaction } = actor;
+    const stored = await Document.findByPk(request.documentId, {
+      transaction,
+      rejectOnEmpty: true,
+    });
+    await VerificationService.lockForDocument(stored, transaction);
+    await stored.reload({ transaction });
+    await request.reload({ transaction, lock: transaction.LOCK.UPDATE });
+    return stored;
+  }
+
+  private static assertAuthor(request: ChangeRequest, user: User) {
     if (request.authorUserId !== user.id) {
       throw AuthorizationError("Only the author can change this request");
     }
+  }
+
+  private static assertEditableDraft(request: ChangeRequest, user: User) {
+    this.assertAuthor(request, user);
     if (request.status !== ChangeRequestStatus.Draft) {
       throw ValidationError("Only a Draft can be changed");
     }

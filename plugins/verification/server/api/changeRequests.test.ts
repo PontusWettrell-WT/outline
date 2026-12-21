@@ -1,8 +1,9 @@
 import { CollectionPermission } from "@shared/types";
-import { Event, UserMembership } from "@server/models";
+import { ChangeRequest, Event, UserMembership } from "@server/models";
 import {
   buildApiKey,
   buildChangeRequest,
+  buildChangeRequestComment,
   buildCollection,
   buildDocument,
   buildDraftDocument,
@@ -272,6 +273,252 @@ describe("#changeRequests.submit", () => {
 
     expect(res.status).toEqual(409);
     expect(body.message).toEqual("The document changed while you were writing");
+  });
+});
+
+describe("#changeRequests.submit twice", () => {
+  it("submit twice emits changeRequests.create once", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, content: changedContent, summary: "Reword" },
+    });
+
+    const first = await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+    const second = await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+
+    expect(first.status).toEqual(200);
+    expect(second.status).toEqual(400);
+    const count = await Event.count({
+      where: { name: "changeRequests.create", modelId: draft.id },
+    });
+    expect(count).toEqual(1);
+  });
+});
+
+/** Builds a submitted request by a fresh author on the document. */
+async function buildSubmitted(
+  team: { id: string },
+  documentId: string,
+  overrides: Partial<ChangeRequest> = {},
+) {
+  const author = await buildUser({ teamId: team.id });
+  const request = await buildChangeRequest({
+    teamId: team.id,
+    documentId,
+    authorUserId: author.id,
+    status: ChangeRequestStatus.Open,
+    summary: "Reword",
+    content: changedContent,
+    submittedAt: new Date(),
+    statusChangedAt: new Date(),
+    ...overrides,
+  });
+  return { author, request };
+}
+
+describe("#changeRequests.withdraw", () => {
+  it("withdraw of an unsubmitted Draft deletes it", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+
+    const res = await server.post("/api/changeRequests.withdraw", user, {
+      body: { id: draft.id },
+    });
+
+    expect(res.status).toEqual(200);
+    expect((await res.json()).success).toBe(true);
+    expect(await ChangeRequest.findByPk(draft.id)).toBeNull();
+  });
+
+  it("withdraw of an Open request sets withdrawn and emits changeRequests.withdraw", async () => {
+    const { team, document } = await setup();
+    const { author, request } = await buildSubmitted(team, document.id);
+
+    const res = await server.post("/api/changeRequests.withdraw", author, {
+      body: { id: request.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.status).toEqual(ChangeRequestStatus.Withdrawn);
+    expect(body.data.statusChangedAt).toBeTruthy();
+    const event = await Event.findOne({
+      where: { name: "changeRequests.withdraw", modelId: request.id },
+    });
+    expect(event?.documentId).toEqual(document.id);
+  });
+
+  it("withdraw by someone else returns 403", async () => {
+    const { team, document } = await setup();
+    const { request } = await buildSubmitted(team, document.id);
+    const other = await buildUser({ teamId: team.id });
+
+    const res = await server.post("/api/changeRequests.withdraw", other, {
+      body: { id: request.id },
+    });
+
+    expect(res.status).toEqual(403);
+  });
+
+  it("withdraw of an accepted request returns 400", async () => {
+    const { team, document } = await setup();
+    const { author, request } = await buildSubmitted(team, document.id, {
+      status: ChangeRequestStatus.Accepted,
+    });
+
+    const res = await server.post("/api/changeRequests.withdraw", author, {
+      body: { id: request.id },
+    });
+
+    expect(res.status).toEqual(400);
+  });
+});
+
+describe("#changeRequests.rebase", () => {
+  it("rebase keeps the earlier proposal and resets the base to the current document", async () => {
+    const { team, document } = await setup();
+    const { author, request } = await buildSubmitted(team, document.id, {
+      status: ChangeRequestStatus.NeedsRebase,
+    });
+    const oldBaseContent = request.baseContent;
+    await document.update({ title: "Moved on" });
+    await document.reload();
+
+    const res = await server.post("/api/changeRequests.rebase", author, {
+      body: { id: request.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.status).toEqual(ChangeRequestStatus.Draft);
+    expect(body.data.previousProposal.content).toEqual(changedContent);
+    expect(body.data.previousProposal.baseContent).toEqual(oldBaseContent);
+    expect(body.data.previousProposal.baseTitle).toEqual(request.baseTitle);
+    expect(body.data.title).toEqual("Moved on");
+    expect(body.data.baseTitle).toEqual("Moved on");
+    expect(body.data.submittedAt).toBeTruthy();
+    const stored = await ChangeRequest.findByPk(request.id, {
+      rejectOnEmpty: true,
+    });
+    expect(stored.baseHash).toEqual(
+      VerificationRules.hashOf(document.title, document.content),
+    );
+    expect(stored.content).toEqual(document.content);
+  });
+
+  it("rebase of an Open request returns 400", async () => {
+    const { team, document } = await setup();
+    const { author, request } = await buildSubmitted(team, document.id);
+
+    const res = await server.post("/api/changeRequests.rebase", author, {
+      body: { id: request.id },
+    });
+
+    expect(res.status).toEqual(400);
+  });
+
+  it("rebase then submit reopens the request", async () => {
+    const { team, document } = await setup();
+    const { author, request } = await buildSubmitted(team, document.id, {
+      status: ChangeRequestStatus.NeedsRebase,
+    });
+    await server.post("/api/changeRequests.rebase", author, {
+      body: { id: request.id },
+    });
+    await server.post("/api/changeRequests.update", author, {
+      body: { id: request.id, content: changedContent },
+    });
+
+    const res = await server.post("/api/changeRequests.submit", author, {
+      body: { id: request.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.status).toEqual(ChangeRequestStatus.Open);
+    expect(body.data.previousProposal).toBeNull();
+  });
+});
+
+describe("#changeRequests.comment", () => {
+  it("comment works on open and rejected requests and is refused on Drafts", async () => {
+    const { team, document } = await setup();
+    const reader = await buildUser({ teamId: team.id });
+    const open = (await buildSubmitted(team, document.id)).request;
+    const rejected = (
+      await buildSubmitted(team, document.id, {
+        status: ChangeRequestStatus.Rejected,
+      })
+    ).request;
+    const draft = await createDraft(reader, document.id);
+
+    for (const request of [open, rejected]) {
+      const res = await server.post("/api/changeRequests.comment", reader, {
+        body: { id: request.id, text: "  Looks good  " },
+      });
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(body.data.text).toEqual("Looks good");
+      expect(body.data.user).toEqual({ id: reader.id, name: reader.name });
+      const event = await Event.findOne({
+        where: { name: "changeRequests.comment", modelId: request.id },
+      });
+      expect(event?.data?.commentId).toEqual(body.data.id);
+    }
+
+    const refused = await server.post("/api/changeRequests.comment", reader, {
+      body: { id: draft.id, text: "Hi" },
+    });
+    expect(refused.status).toEqual(400);
+
+    const blank = await server.post("/api/changeRequests.comment", reader, {
+      body: { id: open.id, text: "   " },
+    });
+    expect(blank.status).toEqual(400);
+  });
+});
+
+describe("#changeRequests.comments", () => {
+  it("comments lists oldest first and returns 404 to a non-reader", async () => {
+    const { team, document } = await setup();
+    const reader = await buildUser({ teamId: team.id });
+    const outsider = await buildUser();
+    const { request } = await buildSubmitted(team, document.id);
+    const now = Date.now();
+    const newer = await buildChangeRequestComment({
+      changeRequestId: request.id,
+      teamId: team.id,
+      createdAt: new Date(now),
+    });
+    const older = await buildChangeRequestComment({
+      changeRequestId: request.id,
+      teamId: team.id,
+      createdAt: new Date(now - 5000),
+    });
+
+    const res = await server.post("/api/changeRequests.comments", reader, {
+      body: { id: request.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.map((c: { id: string }) => c.id)).toEqual([
+      older.id,
+      newer.id,
+    ]);
+    expect(body.pagination.total).toEqual(2);
+
+    const hidden = await server.post("/api/changeRequests.comments", outsider, {
+      body: { id: request.id },
+    });
+    expect(hidden.status).toEqual(404);
   });
 });
 

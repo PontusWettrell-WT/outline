@@ -78,3 +78,54 @@ export const ChangeRequestsSubmitSchema = BaseSchema.extend({
 export type ChangeRequestsSubmitReq = z.infer<
   typeof ChangeRequestsSubmitSchema
 >;
+
+export const ChangeRequestsWithdrawSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to withdraw. */
+    id: z.uuid(),
+  }),
+});
+
+export type ChangeRequestsWithdrawReq = z.infer<
+  typeof ChangeRequestsWithdrawSchema
+>;
+
+export const ChangeRequestsRebaseSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to update to the current document. */
+    id: z.uuid(),
+  }),
+});
+
+export type ChangeRequestsRebaseReq = z.infer<
+  typeof ChangeRequestsRebaseSchema
+>;
+
+export const ChangeRequestsCommentSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to comment on. */
+    id: z.uuid(),
+
+    /** The comment. */
+    text: z
+      .string()
+      .trim()
+      .min(1, { error: "The comment is required" })
+      .max(2000, { error: "The comment must be 2000 characters or less" }),
+  }),
+});
+
+export type ChangeRequestsCommentReq = z.infer<
+  typeof ChangeRequestsCommentSchema
+>;
+
+export const ChangeRequestsCommentsSchema = BaseSchema.extend({
+  body: z.object({
+    /** The request to list comments of. */
+    id: z.uuid(),
+  }),
+});
+
+export type ChangeRequestsCommentsReq = z.infer<
+  typeof ChangeRequestsCommentsSchema
+>;

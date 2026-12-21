@@ -6,6 +6,7 @@ import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
 import {
   ChangeRequest,
+  ChangeRequestComment,
   Document,
   DocumentVerification,
   User,
@@ -19,6 +20,7 @@ import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
 import { presentChangeRequest } from "../presenters/changeRequest";
+import { presentChangeRequestComment } from "../presenters/changeRequestComment";
 import * as T from "./changeRequestSchema";
 
 const router = new Router();
@@ -198,6 +200,121 @@ router.post(
         full: true,
         verification,
       }),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.withdraw",
+  auth(),
+  validate(T.ChangeRequestsWithdrawSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsWithdrawReq>) => {
+    const { id } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document, verification } =
+      await ChangeRequestService.loadVisible(id, user, {
+        lock: true,
+        transaction: ctx.transaction,
+      });
+    const withdrawn = await ChangeRequestService.withdraw(
+      request,
+      user,
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = withdrawn
+      ? {
+          data: await presentChangeRequest(withdrawn, document, user, {
+            full: true,
+            verification,
+          }),
+        }
+      : { success: true };
+  },
+);
+
+router.post(
+  "changeRequests.rebase",
+  auth(),
+  validate(T.ChangeRequestsRebaseSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsRebaseReq>) => {
+    const { id } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document, verification } =
+      await ChangeRequestService.loadVisible(id, user, {
+        lock: true,
+        transaction: ctx.transaction,
+      });
+    await ChangeRequestService.rebase(
+      request,
+      user,
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+        verification,
+      }),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.comment",
+  auth(),
+  validate(T.ChangeRequestsCommentSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsCommentReq>) => {
+    const { id, text } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request } = await ChangeRequestService.loadVisible(id, user, {
+      transaction: ctx.transaction,
+    });
+    const comment = await ChangeRequestService.comment(
+      request,
+      user,
+      text,
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = { data: await presentChangeRequestComment(comment) };
+  },
+);
+
+router.post(
+  "changeRequests.comments",
+  auth(),
+  pagination(),
+  validate(T.ChangeRequestsCommentsSchema),
+  async (ctx: Context<T.ChangeRequestsCommentsReq>) => {
+    const { id } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request } = await ChangeRequestService.loadVisible(id, user);
+    const where = { changeRequestId: request.id, teamId: user.teamId };
+    const [comments, total] = await Promise.all([
+      ChangeRequestComment.findAll({
+        where,
+        include: [{ model: User, as: "user", paranoid: false }],
+        order: [
+          ["createdAt", "ASC"],
+          ["id", "ASC"],
+        ],
+        offset: ctx.state.pagination.offset,
+        limit: ctx.state.pagination.limit,
+      }),
+      ChangeRequestComment.count({ where }),
+    ]);
+
+    ctx.body = {
+      pagination: { ...ctx.state.pagination, total },
+      data: await Promise.all(comments.map(presentChangeRequestComment)),
     };
   },
 );
