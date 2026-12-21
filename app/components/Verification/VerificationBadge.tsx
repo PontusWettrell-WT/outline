@@ -1,7 +1,7 @@
 import { observer } from "mobx-react";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
-import styled from "styled-components";
+import styled, { css } from "styled-components";
 import { s } from "@shared/styles";
 import { VerificationStatus } from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
@@ -80,6 +80,28 @@ export const VerificationBadge = observer(function VerificationBadge({
   );
 });
 
+/**
+ * The background and text colours of a status pill, shared by every place that
+ * shows a Verification Status.
+ *
+ * @param status the verification status to colour.
+ * @returns the styled-components CSS for the pill colours.
+ */
+export const statusColors = (status: VerificationStatus) => css`
+  background: ${(props) =>
+    status === VerificationStatus.Verified
+      ? props.theme.success
+      : status === VerificationStatus.Outdated
+        ? props.theme.danger
+        : props.theme.divider};
+  color: ${(props) =>
+    status === VerificationStatus.Verified
+      ? "#06301b"
+      : status === VerificationStatus.Outdated
+        ? "#ffffff"
+        : props.theme.textSecondary};
+`;
+
 const Wrapper = styled.div`
   display: flex;
   align-items: center;
@@ -99,18 +121,7 @@ const Pill = styled.button<{ $status: VerificationStatus }>`
   line-height: 18px;
   cursor: var(--pointer);
 
-  background: ${(props) =>
-    props.$status === VerificationStatus.Verified
-      ? props.theme.success
-      : props.$status === VerificationStatus.Outdated
-        ? props.theme.danger
-        : props.theme.divider};
-  color: ${(props) =>
-    props.$status === VerificationStatus.Verified
-      ? "#06301b"
-      : props.$status === VerificationStatus.Outdated
-        ? "#ffffff"
-        : props.theme.textSecondary};
+  ${(props) => statusColors(props.$status)}
 `;
 
 const Owner = styled.span`

@@ -298,7 +298,8 @@ const ClaimFor = observer(function ClaimFor({
   );
 });
 
-interface AssignProps {
+/** The props of the owner and backup owner pickers. */
+export interface AssignProps {
   info: VerificationInfo;
   run: (
     route: VerificationRoute,
@@ -308,7 +309,13 @@ interface AssignProps {
   busy: boolean;
 }
 
-const AssignSection = observer(function AssignSection({
+/**
+ * The owner and backup owner pickers.
+ *
+ * @param props the component props.
+ * @returns the pickers.
+ */
+export const AssignSection = observer(function AssignSection({
   info,
   run,
   busy,

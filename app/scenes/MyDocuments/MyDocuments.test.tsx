@@ -1,0 +1,280 @@
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import type * as ReactI18next from "react-i18next";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "styled-components";
+import { buildLightTheme } from "@shared/styles/theme";
+import {
+  AttentionKind,
+  OutdatedReasonKind,
+  VerificationStatus,
+} from "../../../plugins/verification/shared/types";
+import type {
+  MyDocumentItem,
+  MyDocumentsResponse,
+} from "../../../plugins/verification/shared/types";
+import { useMyDocuments } from "~/components/Verification/useMyDocuments";
+import useCurrentUser from "~/hooks/useCurrentUser";
+import { client } from "~/utils/ApiClient";
+import MyDocuments from ".";
+
+vi.mock("~/components/Verification/useMyDocuments", () => ({
+  useMyDocuments: vi.fn(),
+}));
+vi.mock("~/hooks/useCurrentUser", () => ({ default: vi.fn() }));
+vi.mock("~/utils/ApiClient", () => ({ client: { post: vi.fn() } }));
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+vi.mock("~/components/Button", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  default: ({
+    children,
+    onClick,
+    disabled,
+  }: {
+    children: React.ReactNode;
+    onClick: () => void;
+    disabled?: boolean;
+  }) => (
+    <button type="button" onClick={onClick} disabled={disabled}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock("~/components/Scene", () => ({
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("~/components/Time", () => ({
+  default: ({ dateTime }: { dateTime: string }) => <span>{dateTime}</span>,
+}));
+vi.mock("~/scenes/MyDocuments/components/UnownedDocuments", () => ({
+  UnownedDocuments: () => null,
+}));
+vi.mock("react-i18next", async () => {
+  const actual = await vi.importActual<typeof ReactI18next>("react-i18next");
+  return {
+    ...actual,
+    useTranslation: () => ({
+      t: (key: string, options?: Record<string, string>) =>
+        key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) => options?.[name] ?? ""),
+    }),
+  };
+});
+
+const useMyDocumentsMock = vi.mocked(useMyDocuments);
+const useCurrentUserMock = vi.mocked(useCurrentUser);
+const postMock = vi.mocked(client.post);
+const refresh = vi.fn();
+
+function makeItem(overrides: Partial<MyDocumentItem>): MyDocumentItem {
+  return {
+    documentId: "doc",
+    title: "Doc",
+    url: "/doc/doc",
+    collectionName: "Handbook",
+    status: VerificationStatus.Verified,
+    ownership: { kind: "user" },
+    verifiedAt: null,
+    validUntil: null,
+    outdatedAt: null,
+    outdatedReason: null,
+    attention: null,
+    ...overrides,
+  };
+}
+
+const outdated = makeItem({
+  documentId: "d1",
+  title: "Pricing",
+  status: VerificationStatus.Outdated,
+  attention: AttentionKind.Outdated,
+  outdatedReason: {
+    kind: OutdatedReasonKind.Flag,
+    text: "Numbers changed",
+    by: { id: "u2", name: "Ada" },
+  },
+});
+const expiring = makeItem({
+  documentId: "d2",
+  title: "Onboarding",
+  attention: AttentionKind.Expiring,
+  validUntil: "2027-01-02T00:00:00.000Z",
+  ownership: { kind: "group", name: "Support" },
+});
+const unverified = makeItem({
+  documentId: "d3",
+  title: "Runbook",
+  status: VerificationStatus.Unverified,
+  attention: AttentionKind.Unverified,
+  ownership: { kind: "backup", name: "Ops" },
+});
+
+function setup(
+  data: MyDocumentsResponse | undefined,
+  opts: { admin?: boolean; error?: boolean } = {}
+) {
+  useMyDocumentsMock.mockReturnValue({
+    data,
+    error: opts.error ?? false,
+    refresh,
+  });
+  useCurrentUserMock.mockReturnValue({
+    isAdmin: opts.admin ?? false,
+  } as ReturnType<typeof useCurrentUser>);
+}
+
+async function renderPage() {
+  const container = window.document.createElement("div");
+  window.document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <MemoryRouter>
+        <ThemeProvider theme={buildLightTheme({})}>
+          <MyDocuments />
+        </ThemeProvider>
+      </MemoryRouter>
+    );
+  });
+  return {
+    container,
+    unmount: async () => {
+      await act(async () => root.unmount());
+      container.remove();
+    },
+  };
+}
+
+function buttons(container: HTMLElement, label: string) {
+  return Array.from(container.querySelectorAll("button")).filter(
+    (b) => b.textContent === label
+  );
+}
+
+describe("MyDocuments", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    refresh.mockResolvedValue(undefined);
+    postMock.mockResolvedValue({});
+  });
+
+  it("shows attention rows in order with their reasons", async () => {
+    setup({
+      attention: [outdated, expiring, unverified],
+      documents: [outdated, expiring, unverified],
+    });
+    const { container, unmount } = await renderPage();
+    const rows = Array.from(container.querySelectorAll("li"));
+
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain("Pricing");
+    expect(rows[0].textContent).toContain("Numbers changed · Flagged by Ada");
+    expect(rows[1].textContent).toContain("Onboarding");
+    expect(rows[1].textContent).toContain("Expires 2027-01-02");
+    expect(rows[2].textContent).toContain("Runbook");
+    expect(container.textContent).toContain("Backup: Ops");
+    expect(container.textContent).toContain("Support");
+    await unmount();
+  });
+
+  it("refreshes once on mount", async () => {
+    setup({ attention: [], documents: [] });
+    const { unmount } = await renderPage();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await unmount();
+  });
+
+  it("shows the empty state when nothing needs attention", async () => {
+    setup({ attention: [], documents: [makeItem({})] });
+    const { container, unmount } = await renderPage();
+
+    expect(container.textContent).toContain("Nothing needs your attention.");
+    expect(container.querySelectorAll("li")).toHaveLength(0);
+    await unmount();
+  });
+
+  it("filters the table by status", async () => {
+    setup({
+      attention: [],
+      documents: [
+        makeItem({ documentId: "a", title: "Alpha" }),
+        outdated,
+        unverified,
+      ],
+    });
+    const { container, unmount } = await renderPage();
+    const select = container.querySelector("select") as HTMLSelectElement;
+
+    expect(container.querySelectorAll("tbody tr")).toHaveLength(3);
+
+    await act(async () => {
+      select.value = VerificationStatus.Outdated;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const rows = container.querySelectorAll("tbody tr");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("Pricing");
+    await unmount();
+  });
+
+  it("verifies and refreshes", async () => {
+    setup({ attention: [outdated], documents: [outdated] });
+    const { container, unmount } = await renderPage();
+    refresh.mockClear();
+
+    await act(async () => {
+      buttons(container, "Verify")[0].click();
+    });
+
+    expect(postMock).toHaveBeenCalledWith("/verifications.verify", {
+      documentId: "d1",
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(toastError).not.toHaveBeenCalled();
+    await unmount();
+  });
+
+  it("shows an error and refreshes when verify fails", async () => {
+    setup({ attention: [outdated], documents: [outdated] });
+    postMock.mockRejectedValueOnce(new Error("Authorization error"));
+    const { container, unmount } = await renderPage();
+    refresh.mockClear();
+
+    await act(async () => {
+      buttons(container, "Verify")[0].click();
+    });
+
+    expect(toastError).toHaveBeenCalledWith("Authorization error");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await unmount();
+  });
+
+  it("shows an error with a retry button when loading failed", async () => {
+    setup(undefined, { error: true });
+    const { container, unmount } = await renderPage();
+    refresh.mockClear();
+
+    expect(container.textContent).toContain("Could not load your documents.");
+
+    await act(async () => {
+      buttons(container, "Try again")[0].click();
+    });
+
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await unmount();
+  });
+
+  it("hides the Unowned tab for non-admins and shows it for admins", async () => {
+    setup({ attention: [], documents: [] }, { admin: false });
+    const first = await renderPage();
+    expect(buttons(first.container, "Unowned documents")).toHaveLength(0);
+    await first.unmount();
+
+    setup({ attention: [], documents: [] }, { admin: true });
+    const second = await renderPage();
+    expect(buttons(second.container, "Unowned documents")).toHaveLength(1);
+    await second.unmount();
+  });
+});

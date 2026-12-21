@@ -1,0 +1,151 @@
+import * as React from "react";
+import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
+import styled from "styled-components";
+import { s } from "@shared/styles";
+import {
+  AttentionKind,
+  OutdatedReasonKind,
+} from "../../../../plugins/verification/shared/types";
+import type { MyDocumentItem } from "../../../../plugins/verification/shared/types";
+import Button from "~/components/Button";
+import Text from "~/components/Text";
+import Time from "~/components/Time";
+import { StatusPill } from "./StatusPill";
+
+interface Props {
+  /** The documents that need attention, in display order. */
+  items: MyDocumentItem[];
+  /** The id of the document being verified, if any. */
+  verifyingId: string | undefined;
+  /** Called with a document id when its Verify button is clicked. */
+  onVerify: (documentId: string) => void;
+}
+
+/**
+ * The "Needs your attention" list.
+ *
+ * @param props the component props.
+ * @returns the list, or an empty state.
+ */
+export function AttentionList({ items, verifyingId, onVerify }: Props) {
+  const { t } = useTranslation();
+
+  if (!items.length) {
+    return (
+      <Text as="p" type="secondary">
+        {t("Nothing needs your attention.")}
+      </Text>
+    );
+  }
+
+  return (
+    <List>
+      {items.map((item) => (
+        <AttentionRow
+          key={item.documentId}
+          item={item}
+          verifying={verifyingId === item.documentId}
+          onVerify={onVerify}
+        />
+      ))}
+    </List>
+  );
+}
+
+interface RowProps {
+  item: MyDocumentItem;
+  verifying: boolean;
+  onVerify: (documentId: string) => void;
+}
+
+const AttentionRow = React.memo(function AttentionRow({
+  item,
+  verifying,
+  onVerify,
+}: RowProps) {
+  const { t } = useTranslation();
+  const handleVerify = React.useCallback(
+    () => onVerify(item.documentId),
+    [onVerify, item.documentId]
+  );
+
+  return (
+    <Row>
+      <Main>
+        <Link to={item.url}>{item.title}</Link>
+        <Text as="p" type="tertiary" size="small">
+          {item.collectionName}
+        </Text>
+        <Text as="p" type="secondary" size="small">
+          <Reason item={item} />
+        </Text>
+      </Main>
+      <StatusPill status={item.status} />
+      <Button onClick={handleVerify} disabled={verifying} neutral>
+        {t("Verify")}
+      </Button>
+    </Row>
+  );
+});
+
+const Reason = ({ item }: { item: MyDocumentItem }) => {
+  const { t } = useTranslation();
+
+  if (item.attention === AttentionKind.Expiring && item.validUntil) {
+    return (
+      <>
+        {t("Expires")} <Time dateTime={item.validUntil} addSuffix />
+      </>
+    );
+  }
+
+  if (item.attention === AttentionKind.Unverified) {
+    return <>{t("Not verified yet")}</>;
+  }
+
+  const reason = item.outdatedReason;
+  if (reason?.kind === OutdatedReasonKind.Flag) {
+    return (
+      <>
+        {reason.text}
+        {reason.text && reason.by ? " · " : ""}
+        {reason.by
+          ? t("Flagged by {{ name }}", { name: reason.by.name })
+          : null}
+      </>
+    );
+  }
+  if (reason?.kind === OutdatedReasonKind.Drift) {
+    return <>{t("Linked sources have changed")}</>;
+  }
+
+  return <>{t("Verification expired")}</>;
+};
+
+const List = styled.ul`
+  list-style: none;
+  margin: 0;
+  padding: 0;
+`;
+
+const Row = styled.li`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid ${s("divider")};
+
+  & > :nth-child(2) {
+    flex-shrink: 0;
+  }
+`;
+
+const Main = styled.div`
+  flex: 1;
+  min-width: 0;
+
+  & > p {
+    margin: 2px 0 0;
+  }
+`;
