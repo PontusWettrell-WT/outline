@@ -16,6 +16,8 @@
   <a href="https://translate.getoutline.com/project/outline" alt="Localized"><img src="https://badges.crowdin.net/outline/localized.svg"></a>
 </p>
 
+> **About this fork:** this fork adds document ownership and verification (owners, verification periods, flags and an Outdated banner). The companion service [**outline-kms-service**](https://github.com/PontusWettrell-WT/outline-kms-service) sends the flag emails and daily digests and marks expired documents as Outdated. See its `SETUP.md` to set up both.
+
 This is the source code that runs [**Outline**](https://www.getoutline.com) and all the associated services. If you want to use Outline then you don't need to run this code, A hosted version of the app is offered at [getoutline.com](https://www.getoutline.com). You can also find documentation on using Outline in [our guide](https://docs.getoutline.com/s/guide).
 
 If you'd like to run your own copy of Outline then this is the place for you.
