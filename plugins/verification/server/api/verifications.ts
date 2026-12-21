@@ -99,7 +99,7 @@ router.post(
         userId: user.id,
         rejectOnEmpty: true,
       });
-      authorize(user, "read", collection);
+      authorize(user, "readDocument", collection);
     }
 
     ctx.body = {

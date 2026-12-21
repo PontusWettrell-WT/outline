@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import type { NavigationNode } from "@shared/types";
+import { sortNavigationNodes } from "@shared/utils/collections";
 import type { Collection, User } from "@server/models";
 import { Document, DocumentVerification } from "@server/models";
 import { VerificationStatus } from "../shared/types";
@@ -84,7 +85,8 @@ export async function computeCoverage(
   }
 
   const ids = subtreeDocumentIds(
-    await collection.structureFor(viewer),
+    // Sorted as the sidebar sorts the tree, so the list reads in the same order.
+    sortNavigationNodes(await collection.structureFor(viewer), collection.sort),
     rootDocumentId
   );
   if (ids.length === 0) {

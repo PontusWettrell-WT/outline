@@ -1,6 +1,7 @@
-import { CollectionPermission } from "@shared/types";
-import { Document } from "@server/models";
+import { CollectionPermission, DocumentPermission } from "@shared/types";
+import { Document, UserMembership } from "@server/models";
 import {
+  buildAdmin,
   buildCollection,
   buildDocument,
   buildDocumentVerification,
@@ -185,6 +186,132 @@ describe("#verifications.coverage", () => {
     });
 
     expect(res.status).toEqual(403);
+  });
+
+  it("refuses an admin who is not a member of a private collection", async () => {
+    const { team, user } = await setup();
+    const priv = await buildCollection({
+      teamId: team.id,
+      userId: user.id,
+      permission: null,
+    });
+    await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+      collectionId: priv.id,
+    });
+    const admin = await buildAdmin({ teamId: team.id });
+
+    const res = await server.post("/api/verifications.coverage", admin, {
+      body: { collectionId: priv.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(403);
+    expect(body.data).toBeUndefined();
+  });
+
+  it("refuses a user who cannot read the document", async () => {
+    const { team, user } = await setup();
+    const priv = await buildCollection({
+      teamId: team.id,
+      userId: user.id,
+      permission: null,
+    });
+    const parent = await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+      collectionId: priv.id,
+    });
+    await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+      collectionId: priv.id,
+      parentDocumentId: parent.id,
+    });
+    const other = await buildUser({ teamId: team.id });
+
+    const res = await server.post("/api/verifications.coverage", other, {
+      body: { documentId: parent.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).not.toEqual(200);
+    expect(body.data).toBeUndefined();
+  });
+
+  it("counts below a document shared with a user who is not in the collection", async () => {
+    const { team, user } = await setup();
+    const priv = await buildCollection({
+      teamId: team.id,
+      userId: user.id,
+      permission: null,
+    });
+    const parent = await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+      collectionId: priv.id,
+    });
+    const child = await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+      collectionId: priv.id,
+      parentDocumentId: parent.id,
+    });
+    const grandchild = await buildDocument({
+      teamId: team.id,
+      userId: user.id,
+      collectionId: priv.id,
+      parentDocumentId: child.id,
+    });
+    const guest = await buildUser({ teamId: team.id });
+    await UserMembership.create({
+      documentId: parent.id,
+      userId: guest.id,
+      createdById: user.id,
+      permission: DocumentPermission.Read,
+    });
+
+    const res = await server.post("/api/verifications.coverage", guest, {
+      body: { documentId: parent.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.total).toEqual(2);
+    expect(body.data.notVerified.map((i: { id: string }) => i.id)).toEqual([
+      child.id,
+      grandchild.id,
+    ]);
+  });
+
+  it("lists not-verified pages in the order of the collection sort", async () => {
+    const { team, user } = await setup();
+    const sorted = await buildCollection({
+      teamId: team.id,
+      userId: user.id,
+      permission: CollectionPermission.ReadWrite,
+      sort: { field: "title", direction: "asc" },
+    });
+    const make = (title: string) =>
+      buildDocument({
+        teamId: team.id,
+        userId: user.id,
+        collectionId: sorted.id,
+        title,
+      });
+    await make("Charlie");
+    await make("Alpha");
+    await make("Bravo");
+
+    const res = await server.post("/api/verifications.coverage", user, {
+      body: { collectionId: sorted.id },
+    });
+    const body = await res.json();
+
+    expect(
+      body.data.notVerified.map((i: { title: string }) => i.title)
+    ).toEqual(["Alpha", "Bravo", "Charlie"]);
   });
 
   it("requires exactly one of collectionId or documentId", async () => {
