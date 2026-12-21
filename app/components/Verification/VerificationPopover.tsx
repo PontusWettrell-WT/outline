@@ -318,8 +318,8 @@ const AssignSection = observer(function AssignSection({
 
   // Load every user and group so that any of them can be picked.
   React.useEffect(() => {
-    void users.fetchAllIfNeeded().catch(() => undefined);
-    void groups.fetchAllIfNeeded().catch(() => undefined);
+    void users.fetchAll.ifNeeded().catch(() => undefined);
+    void groups.fetchAll.ifNeeded().catch(() => undefined);
   }, [users, groups]);
 
   const ownerOptions = React.useMemo<Option[]>(
