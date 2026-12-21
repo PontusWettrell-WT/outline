@@ -1,0 +1,205 @@
+import Router from "@koa/router";
+import { Op, Sequelize } from "sequelize";
+import type { WhereOptions } from "sequelize";
+import auth from "@server/middlewares/authentication";
+import { transaction } from "@server/middlewares/transaction";
+import validate from "@server/middlewares/validate";
+import {
+  ChangeRequest,
+  Document,
+  DocumentVerification,
+  User,
+} from "@server/models";
+import pagination from "@server/routes/api/middlewares/pagination";
+import { authorize } from "@server/policies";
+import { AuthenticationType } from "@server/types";
+import type { Context } from "@server/types";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
+import { ChangeRequestService } from "../ChangeRequestService";
+import { VerificationRules } from "../VerificationRules";
+import { VerificationService } from "../VerificationService";
+import { presentChangeRequest } from "../presenters/changeRequest";
+import * as T from "./changeRequestSchema";
+
+const router = new Router();
+
+// Only a person may propose a change, never an API key, OAuth app or agent.
+router.post(
+  "changeRequests.create",
+  auth({ type: AuthenticationType.APP }),
+  validate(T.ChangeRequestsCreateSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsCreateReq>) => {
+    const { documentId } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const document = await Document.findByPk(documentId, {
+      userId: user.id,
+      transaction: ctx.transaction,
+      rejectOnEmpty: true,
+    });
+    authorize(user, "changeRequestCreate", document);
+
+    const request = await ChangeRequestService.createDraft(
+      document,
+      user,
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+      }),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.info",
+  auth(),
+  validate(T.ChangeRequestsInfoSchema),
+  async (ctx: Context<T.ChangeRequestsInfoReq>) => {
+    const { id } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document, verification } =
+      await ChangeRequestService.loadVisible(id, user);
+
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+        verification,
+      }),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.list",
+  auth(),
+  pagination(),
+  validate(T.ChangeRequestsListSchema),
+  async (ctx: Context<T.ChangeRequestsListReq>) => {
+    const { documentId, statuses } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const document = await Document.findByPk(documentId, {
+      userId: user.id,
+      rejectOnEmpty: true,
+    });
+    authorize(user, "read", document);
+
+    // Requests on an ineligible document are hidden until it is eligible again.
+    if (!(await VerificationRules.isEligible(document))) {
+      ctx.body = {
+        pagination: { ...ctx.state.pagination, total: 0 },
+        data: [],
+      };
+      return;
+    }
+
+    const where: WhereOptions<ChangeRequest> = {
+      teamId: user.teamId,
+      documentId: document.id,
+      // A Draft is visible only to its author.
+      [Op.or]: [
+        { status: { [Op.ne]: ChangeRequestStatus.Draft } },
+        { authorUserId: user.id },
+      ],
+      ...(statuses ? { status: { [Op.in]: statuses } } : {}),
+    };
+
+    const [requests, total, verification] = await Promise.all([
+      ChangeRequest.findAll({
+        where,
+        include: [{ model: User, as: "authorUser", paranoid: false }],
+        order: [
+          [
+            Sequelize.literal(
+              `CASE WHEN "change_request"."status" IN ('open', 'needs_rebase') THEN 0 ELSE 1 END`,
+            ),
+            "ASC",
+          ],
+          ["statusChangedAt", "DESC NULLS LAST"],
+          ["createdAt", "DESC"],
+        ],
+        offset: ctx.state.pagination.offset,
+        limit: ctx.state.pagination.limit,
+      }),
+      ChangeRequest.count({ where }),
+      DocumentVerification.findOrBuildForDocument(document),
+    ]);
+
+    ctx.body = {
+      pagination: { ...ctx.state.pagination, total },
+      data: await Promise.all(
+        requests.map((request) =>
+          presentChangeRequest(request, document, user, {
+            full: false,
+            verification,
+          }),
+        ),
+      ),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.update",
+  auth(),
+  validate(T.ChangeRequestsUpdateSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsUpdateReq>) => {
+    const { id, title, content, summary } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document, verification } =
+      await ChangeRequestService.loadVisible(id, user, {
+        transaction: ctx.transaction,
+      });
+    await ChangeRequestService.updateDraft(
+      request,
+      user,
+      { title, content, summary },
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+        verification,
+      }),
+    };
+  },
+);
+
+router.post(
+  "changeRequests.submit",
+  auth(),
+  validate(T.ChangeRequestsSubmitSchema),
+  transaction(),
+  async (ctx: Context<T.ChangeRequestsSubmitReq>) => {
+    const { id } = ctx.input.body;
+    const { user } = ctx.auth;
+
+    const { request, document, verification } =
+      await ChangeRequestService.loadVisible(id, user, {
+        lock: true,
+        transaction: ctx.transaction,
+      });
+    await ChangeRequestService.submit(
+      request,
+      user,
+      VerificationService.actorFromContext(ctx),
+    );
+
+    ctx.body = {
+      data: await presentChangeRequest(request, document, user, {
+        full: true,
+        verification,
+      }),
+    };
+  },
+);
+
+export default router;

@@ -15,3 +15,8 @@ allow(User, "verificationFlag", Document, (actor, document) =>
 allow(User, "verificationClaim", Document, (actor, document) =>
   can(actor, "update", document)
 );
+
+// Anyone who can read an eligible document can propose a change to it.
+allow(User, "changeRequestCreate", Document, (actor, document) =>
+  can(actor, "read", document)
+);
