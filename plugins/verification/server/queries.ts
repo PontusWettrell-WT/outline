@@ -1,6 +1,7 @@
-import { Op } from "sequelize";
+import { Op, Sequelize } from "sequelize";
 import type { IncludeOptions, WhereOptions } from "sequelize";
-import { Collection, Document } from "@server/models";
+import { ChangeRequest, Collection, Document } from "@server/models";
+import { ChangeRequestStatus } from "../shared/changeRequests";
 
 /**
  * The filters a document must pass to take part in verification: published,
@@ -81,4 +82,29 @@ export function eligibleDocumentInclude(
       ),
     ],
   };
+}
+
+/**
+ * Counts the Open change requests of documents, in one grouped query. The
+ * caller decides which documents are eligible and readable.
+ *
+ * @param documentIds the documents to count for.
+ * @returns the count by document id. Documents with none are absent.
+ */
+export async function countOpenChangeRequests(
+  documentIds: string[]
+): Promise<Map<string, number>> {
+  if (!documentIds.length) {
+    return new Map();
+  }
+  const rows = (await ChangeRequest.findAll({
+    attributes: [
+      "documentId",
+      [Sequelize.fn("COUNT", Sequelize.col("id")), "count"],
+    ],
+    where: { documentId: documentIds, status: ChangeRequestStatus.Open },
+    group: ["documentId"],
+    raw: true,
+  })) as unknown as { documentId: string; count: string }[];
+  return new Map(rows.map((row) => [row.documentId, Number(row.count)]));
 }

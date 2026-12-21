@@ -92,6 +92,7 @@ function makeItems(count: number, start = 0): UnownedDocumentItem[] {
     url: `/doc/d${start + i}`,
     collectionName: "Handbook",
     unownedAt: null,
+    openChangeRequestCount: 0,
   }));
 }
 

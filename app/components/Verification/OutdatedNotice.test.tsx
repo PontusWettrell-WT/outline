@@ -60,12 +60,14 @@ function makeInfo(overrides: Partial<VerificationInfo>): VerificationInfo {
     outdatedReason: null,
     periodMonths: 6,
     periodOverrideMonths: null,
+    openChangeRequestCount: 0,
     abilities: {
       verify: true,
       flag: true,
       assign: false,
       claim: false,
       setPeriod: false,
+      proposeChange: false,
     },
     ...overrides,
   };
@@ -165,6 +167,7 @@ describe("OutdatedNotice", () => {
           assign: false,
           claim: false,
           setPeriod: false,
+          proposeChange: false,
         },
       })
     );

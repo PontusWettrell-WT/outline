@@ -7,6 +7,7 @@ import { rateLimiter } from "@server/middlewares/rateLimiter";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
 import {
+  ChangeRequest,
   Collection,
   Document,
   DocumentVerification,
@@ -22,13 +23,17 @@ import { AuthenticationType } from "@server/types";
 import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { sortAttention } from "../../shared/attention";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
+import { ChangeRequestAttentionKind } from "../../shared/types";
 import type {
+  MyChangeRequestItem,
   MyDocumentsResponse,
   UnownedDocumentItem,
 } from "../../shared/types";
 import type { MyDocumentLookups } from "../presenters/myDocument";
 import { presentMyDocument } from "../presenters/myDocument";
 import {
+  countOpenChangeRequests,
   eligibleCollectionInclude,
   eligibleDocumentInclude,
   eligibleDocumentWhere,
@@ -142,6 +147,11 @@ router.post(
     const data: MyDocumentsResponse = {
       attention: sortAttention(documents),
       documents,
+      changeRequests: await findMyChangeRequests(
+        user,
+        verifications.map((v) => v.document),
+        collectionIds
+      ),
     };
     ctx.body = { data };
   }
@@ -207,6 +217,9 @@ router.post(
     const unownedAtByDocument = new Map(
       verifications.map((v) => [v.documentId, v.unownedAt])
     );
+    const openCounts = await countOpenChangeRequests(
+      results.map((document) => document.id)
+    );
 
     const data: UnownedDocumentItem[] = results.map((document) => ({
       documentId: document.id,
@@ -214,6 +227,7 @@ router.post(
       url: document.url,
       collectionName: document.collection?.name ?? "",
       unownedAt: unownedAtByDocument.get(document.id)?.toISOString() ?? null,
+      openChangeRequestCount: openCounts.get(document.id) ?? 0,
     }));
     ctx.body = { pagination: page, data };
   }
@@ -426,6 +440,96 @@ router.post(
     };
   }
 );
+
+/**
+ * Finds the change requests that need the user's attention: Open requests
+ * written by others on the documents the user owns, oldest first, and the
+ * user's own requests that went stale, most recently stale first.
+ *
+ * @param user the user the requests are listed for.
+ * @param ownedDocuments the user's eligible, readable owned documents, with
+ * their collection loaded.
+ * @param collectionIds the ids of the collections the user can read.
+ * @returns the change request items.
+ */
+async function findMyChangeRequests(
+  user: User,
+  ownedDocuments: Document[],
+  collectionIds: string[]
+): Promise<MyChangeRequestItem[]> {
+  const ownedById = new Map(ownedDocuments.map((d) => [d.id, d]));
+  const [toReview, toUpdate] = await Promise.all([
+    ownedById.size
+      ? ChangeRequest.findAll({
+          where: {
+            teamId: user.teamId,
+            documentId: [...ownedById.keys()],
+            status: ChangeRequestStatus.Open,
+            [Op.or]: [
+              { authorUserId: null },
+              { authorUserId: { [Op.ne]: user.id } },
+            ],
+          },
+          include: [{ model: User.unscoped(), as: "authorUser" }],
+          order: [
+            ["submittedAt", "ASC"],
+            ["id", "ASC"],
+          ],
+        })
+      : [],
+    ChangeRequest.findAll({
+      where: {
+        teamId: user.teamId,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.NeedsRebase,
+      },
+      include: [
+        eligibleDocumentInclude(collectionIds, true),
+        { model: User.unscoped(), as: "authorUser" },
+      ],
+      order: [
+        ["statusChangedAt", "DESC"],
+        ["id", "ASC"],
+      ],
+    }),
+  ]);
+
+  const item = (
+    request: ChangeRequest,
+    document: Document,
+    kind: ChangeRequestAttentionKind,
+    at: Date | null
+  ): MyChangeRequestItem => ({
+    changeRequestId: request.id,
+    documentId: document.id,
+    documentTitle: document.title,
+    collectionName: document.collection?.name ?? "",
+    summary: request.summary ?? null,
+    authorName:
+      request.authorUser?.name ?? request.authorServiceName ?? "",
+    kind,
+    at: (at ?? request.createdAt).toISOString(),
+  });
+
+  return [
+    ...toReview.map((request) =>
+      item(
+        request,
+        ownedById.get(request.documentId) as Document,
+        ChangeRequestAttentionKind.Review,
+        request.submittedAt
+      )
+    ),
+    ...toUpdate.map((request) =>
+      item(
+        request,
+        request.document,
+        ChangeRequestAttentionKind.NeedsUpdate,
+        request.statusChangedAt
+      )
+    ),
+  ];
+}
 
 /**
  * Loads a document for a write, checks the actor may take the action, and

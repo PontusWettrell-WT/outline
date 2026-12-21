@@ -10,6 +10,7 @@ import {
 import {
   buildAdmin,
   buildApiKey,
+  buildChangeRequest,
   buildCollection,
   buildDocument,
   buildDocumentVerification,
@@ -21,9 +22,12 @@ import {
   buildViewer,
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
 import {
+  ChangeRequestAttentionKind,
   OutdatedReasonKind,
   VerificationStatus,
+  type MyChangeRequestItem,
   type MyDocumentItem,
   type UnownedDocumentItem,
 } from "../../shared/types";
@@ -74,7 +78,61 @@ describe("#verifications.info", () => {
       assign: false,
       claim: true,
       setPeriod: false,
+      proposeChange: true,
     });
+  });
+
+  it("returns openChangeRequestCount counting only Open", async () => {
+    const { team, document } = await setup();
+    const viewer = await buildViewer({ teamId: team.id });
+    const base = { teamId: team.id, documentId: document.id };
+    await buildChangeRequest({ ...base, status: ChangeRequestStatus.Open });
+    await buildChangeRequest({ ...base, status: ChangeRequestStatus.Open });
+    for (const status of [
+      ChangeRequestStatus.Draft,
+      ChangeRequestStatus.NeedsRebase,
+      ChangeRequestStatus.Accepted,
+      ChangeRequestStatus.Rejected,
+      ChangeRequestStatus.Withdrawn,
+    ]) {
+      await buildChangeRequest({ ...base, status });
+    }
+    await buildChangeRequest({ teamId: team.id, status: ChangeRequestStatus.Open });
+
+    const res = await server.post("/api/verifications.info", viewer, {
+      body: { documentId: document.id },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.openChangeRequestCount).toEqual(2);
+  });
+
+  it("returns proposeChange true for a viewer and false for an ineligible document", async () => {
+    const { team, document } = await setup();
+    const viewer = await buildViewer({ teamId: team.id });
+    const admin = await buildAdmin({ teamId: team.id });
+    const draft = await buildDraftDocument({
+      teamId: team.id,
+      userId: admin.id,
+    });
+    await buildChangeRequest({
+      teamId: team.id,
+      documentId: draft.id,
+      status: ChangeRequestStatus.Open,
+    });
+
+    const ok = await server.post("/api/verifications.info", viewer, {
+      body: { documentId: document.id },
+    });
+    const bad = await server.post("/api/verifications.info", admin, {
+      body: { documentId: draft.id },
+    });
+
+    expect((await ok.json()).data.abilities.proposeChange).toBe(true);
+    const badBody = await bad.json();
+    expect(badBody.data.abilities.proposeChange).toBe(false);
+    expect(badBody.data.openChangeRequestCount).toEqual(0);
   });
 
   it("returns 403 for a user who cannot read the document", async () => {
@@ -1197,9 +1255,227 @@ describe("#verifications.mine", () => {
 
     expect(res.status).toEqual(401);
   });
+  describe("change requests", () => {
+    it("lists Open requests on owned documents as review, not the caller's own", async () => {
+      const { team, creator, collection } = await setup();
+      const user = await buildUser({ teamId: team.id });
+      const author = await buildUser({ teamId: team.id, name: "Ada Author" });
+      const owned = await buildOwned(
+        team,
+        collection,
+        creator.id,
+        { ownerUserId: user.id },
+        { title: "Owned" }
+      );
+      const notOwned = await buildOwned(
+        team,
+        collection,
+        creator.id,
+        { ownerUserId: creator.id },
+        { title: "Not owned" }
+      );
+      const newer = await buildChangeRequest({
+        teamId: team.id,
+        documentId: owned.id,
+        authorUserId: author.id,
+        summary: "Newer",
+        submittedAt: new Date("2026-03-02T10:00:00Z"),
+      });
+      const older = await buildChangeRequest({
+        teamId: team.id,
+        documentId: owned.id,
+        authorServiceName: "Docs bot",
+        authorUserId: null,
+        createdById: author.id,
+        summary: "Older",
+        submittedAt: new Date("2026-03-01T10:00:00Z"),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: owned.id,
+        authorUserId: user.id,
+        submittedAt: new Date(),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: owned.id,
+        authorUserId: author.id,
+        status: ChangeRequestStatus.Rejected,
+        submittedAt: new Date(),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: notOwned.id,
+        authorUserId: author.id,
+        submittedAt: new Date(),
+      });
+
+      const res = await server.post("/api/verifications.mine", user, {
+        body: {},
+      });
+      const body = await res.json();
+
+      expect(res.status).toEqual(200);
+      const items: MyChangeRequestItem[] = body.data.changeRequests;
+      expect(items).toEqual([
+        {
+          changeRequestId: older.id,
+          documentId: owned.id,
+          documentTitle: "Owned",
+          collectionName: collection.name,
+          summary: "Older",
+          authorName: "Docs bot",
+          kind: ChangeRequestAttentionKind.Review,
+          at: "2026-03-01T10:00:00.000Z",
+        },
+        {
+          changeRequestId: newer.id,
+          documentId: owned.id,
+          documentTitle: "Owned",
+          collectionName: collection.name,
+          summary: "Newer",
+          authorName: "Ada Author",
+          kind: ChangeRequestAttentionKind.Review,
+          at: "2026-03-02T10:00:00.000Z",
+        },
+      ]);
+    });
+
+    it("lists the caller's needs_rebase requests as needs_update", async () => {
+      const { team, collection, document } = await setup();
+      const user = await buildUser({ teamId: team.id });
+      const other = await buildUser({ teamId: team.id });
+      const first = await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.NeedsRebase,
+        summary: "Mine",
+        statusChangedAt: new Date("2026-03-01T10:00:00Z"),
+      });
+      const second = await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.NeedsRebase,
+        statusChangedAt: new Date("2026-03-03T10:00:00Z"),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: other.id,
+        status: ChangeRequestStatus.NeedsRebase,
+        statusChangedAt: new Date(),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.Open,
+        submittedAt: new Date(),
+      });
+
+      const res = await server.post("/api/verifications.mine", user, {
+        body: {},
+      });
+      const body = await res.json();
+
+      const items: MyChangeRequestItem[] = body.data.changeRequests;
+      expect(items.map((i) => i.changeRequestId)).toEqual([
+        second.id,
+        first.id,
+      ]);
+      expect(items[1]).toEqual({
+        changeRequestId: first.id,
+        documentId: document.id,
+        documentTitle: document.title,
+        collectionName: collection.name,
+        summary: "Mine",
+        authorName: user.name,
+        kind: ChangeRequestAttentionKind.NeedsUpdate,
+        at: "2026-03-01T10:00:00.000Z",
+      });
+      });
+
+    it("leaves out requests on documents that became ineligible", async () => {
+      const { team, creator, collection } = await setup();
+      const user = await buildUser({ teamId: team.id });
+      const author = await buildUser({ teamId: team.id });
+      const archived = await buildOwned(
+        team,
+        collection,
+        creator.id,
+        { ownerUserId: user.id },
+        { archivedAt: new Date() }
+      );
+      const privateCollection = await buildCollection({
+        teamId: team.id,
+        userId: creator.id,
+        permission: null,
+      });
+      const hidden = await buildDocument({
+        teamId: team.id,
+        userId: creator.id,
+        collectionId: privateCollection.id,
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: archived.id,
+        authorUserId: author.id,
+        submittedAt: new Date(),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: archived.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.NeedsRebase,
+        statusChangedAt: new Date(),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: hidden.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.NeedsRebase,
+        statusChangedAt: new Date(),
+      });
+
+      const res = await server.post("/api/verifications.mine", user, {
+        body: {},
+      });
+      const body = await res.json();
+
+      expect(res.status).toEqual(200);
+      expect(body.data.changeRequests).toEqual([]);
+    });
+  });
 });
 
 describe("#verifications.unowned", () => {
+  it("returns openChangeRequestCount", async () => {
+    const { team, document } = await setup();
+    const admin = await buildAdmin({ teamId: team.id });
+    for (const status of [
+      ChangeRequestStatus.Open,
+      ChangeRequestStatus.Open,
+      ChangeRequestStatus.NeedsRebase,
+    ]) {
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        status,
+      });
+    }
+
+    const res = await server.post("/api/verifications.unowned", admin, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].openChangeRequestCount).toEqual(2);
+  });
+
   it("lists eligible documents with no row and with a row without owner", async () => {
     const { team, creator, collection, document } = await setup();
     const admin = await buildAdmin({ teamId: team.id });

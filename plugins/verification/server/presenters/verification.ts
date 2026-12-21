@@ -7,6 +7,7 @@ import type {
   VerificationOwnerRef,
   VerificationPersonRef,
 } from "../../shared/types";
+import { countOpenChangeRequests } from "../queries";
 import { VerificationRules } from "../VerificationRules";
 
 const NoAbilities: VerificationAbilities = {
@@ -15,6 +16,7 @@ const NoAbilities: VerificationAbilities = {
   assign: false,
   claim: false,
   setPeriod: false,
+  proposeChange: false,
 };
 
 /**
@@ -40,6 +42,7 @@ export async function presentVerification(
     outdatedBy,
     periodMonths,
     validUntil,
+    openChangeRequests,
   ] = await Promise.all([
     findUserRef(verification.ownerUserId),
     findGroupRef(verification.ownerGroupId),
@@ -48,6 +51,9 @@ export async function presentVerification(
     findUserRef(verification.outdatedById),
     VerificationRules.effectivePeriodMonths(verification, document),
     VerificationRules.validUntil(verification, document),
+    eligible
+      ? countOpenChangeRequests([document.id])
+      : new Map<string, number>(),
   ]);
 
   let owner: VerificationOwnerRef | null = null;
@@ -79,6 +85,7 @@ export async function presentVerification(
     abilities: eligible
       ? await presentAbilities(verification, document, user)
       : NoAbilities,
+    openChangeRequestCount: openChangeRequests.get(document.id) ?? 0,
   };
 }
 
@@ -94,6 +101,7 @@ async function presentAbilities(
     assign,
     claim: !verification.isOwned && !!can(user, "verificationClaim", document),
     setPeriod: assign,
+    proposeChange: !!can(user, "changeRequestCreate", document),
   };
 }
 

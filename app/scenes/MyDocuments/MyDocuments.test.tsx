@@ -110,11 +110,11 @@ const unverified = makeItem({
 });
 
 function setup(
-  data: MyDocumentsResponse | undefined,
+  data: Omit<MyDocumentsResponse, "changeRequests"> | undefined,
   opts: { admin?: boolean; error?: boolean } = {}
 ) {
   useMyDocumentsMock.mockReturnValue({
-    data,
+    data: data && { changeRequests: [], ...data },
     error: opts.error ?? false,
     refresh,
   });

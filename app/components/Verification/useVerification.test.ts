@@ -34,12 +34,14 @@ function makeInfo(status: string): VerificationInfo {
     outdatedReason: null,
     periodMonths: 6,
     periodOverrideMonths: null,
+    openChangeRequestCount: 0,
     abilities: {
       verify: true,
       flag: true,
       assign: false,
       claim: false,
       setPeriod: false,
+      proposeChange: false,
     },
   };
 }

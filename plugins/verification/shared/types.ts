@@ -36,6 +36,7 @@ export interface VerificationAbilities {
   assign: boolean;
   claim: boolean;
   setPeriod: boolean;
+  proposeChange: boolean;
 }
 
 export interface VerificationInfo {
@@ -56,6 +57,7 @@ export interface VerificationInfo {
   periodMonths: number;
   periodOverrideMonths: number | null;
   abilities: VerificationAbilities;
+  openChangeRequestCount: number;
 }
 
 /** A person to notify about a document, as returned to the service API. */
@@ -109,10 +111,32 @@ export interface MyDocumentItem {
   attention: AttentionKind | null;
 }
 
+/** Why a change request needs the current user's attention. */
+export enum ChangeRequestAttentionKind {
+  /** An open request on a document the user owns. */
+  Review = "review",
+  /** The user's own request, which the document's changes made stale. */
+  NeedsUpdate = "needs_update",
+}
+
+/** A change request that needs the current user's attention. */
+export interface MyChangeRequestItem {
+  changeRequestId: string;
+  documentId: string;
+  documentTitle: string;
+  collectionName: string;
+  summary: string | null;
+  authorName: string;
+  kind: ChangeRequestAttentionKind;
+  /** When it was submitted (review) or became stale (needs_update). */
+  at: string;
+}
+
 /** The response of `verifications.mine`. */
 export interface MyDocumentsResponse {
   attention: MyDocumentItem[];
   documents: MyDocumentItem[];
+  changeRequests: MyChangeRequestItem[];
 }
 
 /** A document with no owner, as returned by `verifications.unowned`. */
@@ -122,4 +146,5 @@ export interface UnownedDocumentItem {
   url: string;
   collectionName: string;
   unownedAt: string | null;
+  openChangeRequestCount: number;
 }
