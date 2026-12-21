@@ -292,6 +292,35 @@ describe("changeRequests.serviceWithdraw", () => {
     ).toEqual(1);
   });
 
+  it("serviceWithdraw on an ineligible document is refused", async () => {
+    const { team, admin, document } = await setup();
+    const request = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: admin.id,
+    });
+    await document.update({ archivedAt: new Date() });
+
+    const res = await servicePost(
+      "/api/changeRequests.serviceWithdraw",
+      admin,
+      {
+        id: request.id,
+      },
+    );
+
+    expect(res.status).toEqual(400);
+    await request.reload();
+    expect(request.status).toEqual(ChangeRequestStatus.Open);
+    expect(
+      await Event.count({
+        where: { name: "changeRequests.withdraw", modelId: request.id },
+      }),
+    ).toEqual(0);
+  });
+
   it("refuses a request that is not its own", async () => {
     const { team, admin, document } = await setup();
     const person = await buildUser({ teamId: team.id });

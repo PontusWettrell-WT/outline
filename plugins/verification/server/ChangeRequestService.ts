@@ -283,6 +283,11 @@ export class ChangeRequestService {
     ) {
       throw ValidationError("This request can no longer be withdrawn");
     }
+    if (!(await VerificationRules.isEligible(stored))) {
+      throw ValidationError(
+        "This document can no longer receive change requests",
+      );
+    }
 
     request.status = ChangeRequestStatus.Withdrawn;
     request.statusChangedAt = new Date();
