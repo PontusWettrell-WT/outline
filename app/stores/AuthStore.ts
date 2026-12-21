@@ -22,6 +22,8 @@ import {
 import type RootStore from "~/stores/RootStore";
 import Team from "~/models/Team";
 import env from "~/env";
+import { clearMyDocumentsCache } from "~/components/Verification/useMyDocuments";
+import { clearVerificationCache } from "~/components/Verification/useVerification";
 import { setPostLoginPath } from "~/hooks/useLastVisitedPath";
 import { client } from "~/utils/ApiClient";
 import Desktop from "~/utils/Desktop";
@@ -448,6 +450,8 @@ export default class AuthStore extends Store<Team> {
     this.currentTeamId = null;
     this.collaborationToken = null;
     this.rootStore.clear();
+    clearMyDocumentsCache();
+    clearVerificationCache();
 
     // Tell the host application we logged out, if any – allows window cleanup.
     if (Desktop.isElectron()) {

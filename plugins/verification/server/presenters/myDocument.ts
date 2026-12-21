@@ -12,6 +12,9 @@ export interface MyDocumentLookups {
   /** The workspace and collection periods of the team. */
   periods: VerificationPeriod[];
 
+  /** The ids of the groups the user is a member of. */
+  groupIds: Set<string>;
+
   /** The names of the groups the user is a member of, by group id. */
   groupNames: Map<string, string>;
 
@@ -27,7 +30,7 @@ export interface MyDocumentLookups {
  * document's collection loaded.
  * @param user the user the document is listed for.
  * @param lookups the periods, groups and users loaded for all documents. A
- * group missing from `groupNames` never counts as a relationship.
+ * group the user is not a member of never counts as a relationship.
  * @param now the current time, used to decide what is expiring soon.
  * @returns the document item.
  */
@@ -53,7 +56,7 @@ export function presentMyDocument(
     url: document.url,
     collectionName: document.collection?.name ?? "",
     status: verification.status,
-    ownership: ownershipFor(verification, user, lookups.groupNames),
+    ownership: ownershipFor(verification, user, lookups),
     verifiedAt: verification.verifiedAt?.toISOString() ?? null,
     validUntil: validUntil?.toISOString() ?? null,
     outdatedAt: verification.outdatedAt?.toISOString() ?? null,
@@ -70,27 +73,23 @@ export function presentMyDocument(
 
 /**
  * Finds the strongest relationship of the user to the document: owner, then
- * member of the owner group, then member of the backup group.
+ * member of the owner group, then member of the backup group. The
+ * relationship is decided by ids, the group name is only looked up after.
  */
 function ownershipFor(
   verification: DocumentVerification,
   user: User,
-  groupNames: Map<string, string>
+  lookups: MyDocumentLookups
 ): MyDocumentOwnership {
   if (verification.ownerUserId === user.id) {
     return { kind: "user" };
   }
-  const ownerGroupName = verification.ownerGroupId
-    ? groupNames.get(verification.ownerGroupId)
-    : undefined;
-  if (ownerGroupName !== undefined) {
-    return { kind: "group", name: ownerGroupName };
+  const { ownerGroupId, backupGroupId } = verification;
+  if (ownerGroupId && lookups.groupIds.has(ownerGroupId)) {
+    return { kind: "group", name: lookups.groupNames.get(ownerGroupId) ?? "" };
   }
   return {
     kind: "backup",
-    name:
-      (verification.backupGroupId
-        ? groupNames.get(verification.backupGroupId)
-        : undefined) ?? "",
+    name: backupGroupId ? (lookups.groupNames.get(backupGroupId) ?? "") : "",
   };
 }

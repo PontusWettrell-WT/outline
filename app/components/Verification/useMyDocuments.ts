@@ -9,6 +9,7 @@ interface MyDocumentsState {
 
 let state: MyDocumentsState = { data: undefined, error: false };
 let requested = false;
+let latestRequest = 0;
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void) {
@@ -35,23 +36,30 @@ function setState(next: MyDocumentsState) {
  */
 export async function refreshMyDocuments(): Promise<void> {
   requested = true;
+  const request = ++latestRequest;
 
   try {
     const res = await client.post<{ data: MyDocumentsResponse }>(
       "/verifications.mine",
       {}
     );
-    setState({ data: res.data, error: false });
+    if (request === latestRequest) {
+      setState({ data: res.data, error: false });
+    }
   } catch {
+    if (request !== latestRequest) {
+      return;
+    }
     setState({ data: state.data, error: true });
   }
 }
 
 /**
- * Empties the shared cache. Intended for tests.
+ * Empties the shared cache, so the next consumer loads afresh. Used on logout and in tests.
  */
 export function clearMyDocumentsCache() {
   requested = false;
+  latestRequest++;
   setState({ data: undefined, error: false });
 }
 

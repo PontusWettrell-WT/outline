@@ -102,4 +102,27 @@ describe("useMyDocuments", () => {
     expect(hooks.results[0].data?.attention).toHaveLength(1);
     await hooks.unmount();
   });
+
+  it("ignores a response that arrives after a newer one", async () => {
+    const hooks = renderHooks(1);
+    await hooks.render();
+
+    let resolveSlow: (value: { data: MyDocumentsResponse }) => void = () => {};
+    post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSlow = resolve;
+      })
+    );
+    post.mockResolvedValueOnce({ data: makeResponse(7) });
+
+    await act(async () => {
+      const slow = hooks.results[0].refresh();
+      await hooks.results[0].refresh();
+      resolveSlow({ data: makeResponse(3) });
+      await slow;
+    });
+
+    expect(hooks.results[0].data?.attention).toHaveLength(7);
+    await hooks.unmount();
+  });
 });

@@ -2,6 +2,7 @@ import * as React from "react";
 import type { VerificationInfo } from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import { client } from "~/utils/ApiClient";
+import { refreshMyDocuments } from "./useMyDocuments";
 
 /** The actions that can be performed on a document's verification. */
 export type VerificationRoute =
@@ -30,7 +31,7 @@ function setCached(documentId: string, info: VerificationInfo) {
 }
 
 /**
- * Empties the shared verification cache. Intended for tests.
+ * Empties the shared verification cache. Used on logout and in tests.
  */
 export function clearVerificationCache() {
   cache.clear();
@@ -81,6 +82,7 @@ export function useVerification(document: Pick<Document, "id" | "updatedAt">): {
         { documentId, ...body }
       );
       setCached(documentId, res.data);
+      void refreshMyDocuments();
     },
     [documentId]
   );

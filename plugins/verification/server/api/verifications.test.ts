@@ -937,6 +937,28 @@ describe("#verifications.mine", () => {
     expect(body.data.documents[0].collectionName).toEqual(collection.name);
   });
 
+  it("excludes unowned documents that only have a backup group", async () => {
+    const { team, creator, collection } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const backupGroup = await buildGroup({ teamId: team.id });
+    await buildGroupUser({
+      teamId: team.id,
+      groupId: backupGroup.id,
+      userId: user.id,
+    });
+    await buildOwned(team, collection, creator.id, {
+      backupGroupId: backupGroup.id,
+    });
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.documents).toHaveLength(0);
+  });
+
   it("lists a document once with the strongest ownership", async () => {
     const { team, creator, collection } = await setup();
     const user = await buildUser({ teamId: team.id });

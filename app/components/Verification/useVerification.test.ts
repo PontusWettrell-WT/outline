@@ -7,10 +7,15 @@ import type {
 } from "../../../plugins/verification/shared/types";
 import type Document from "~/models/Document";
 import { client } from "~/utils/ApiClient";
+import { refreshMyDocuments } from "./useMyDocuments";
 import { clearVerificationCache, useVerification } from "./useVerification";
 
 vi.mock("~/utils/ApiClient", () => ({
   client: { post: vi.fn() },
+}));
+
+vi.mock("./useMyDocuments", () => ({
+  refreshMyDocuments: vi.fn(),
 }));
 
 const post = vi.mocked(client.post);
@@ -131,6 +136,27 @@ describe("useVerification", () => {
       documentId: "doc-1",
     });
     expect(hook.result.current?.info?.status).toBe("verified");
+    await hook.unmount();
+  });
+
+  it("refreshes My documents after an action succeeds", async () => {
+    const hook = renderHook();
+    await hook.render(fakeDocument("doc-1", "2026-01-01"));
+    vi.mocked(refreshMyDocuments).mockClear();
+
+    post.mockResolvedValueOnce({ data: makeInfo("verified") });
+    await act(async () => {
+      await hook.result.current?.perform("verify", {});
+    });
+
+    expect(refreshMyDocuments).toHaveBeenCalledTimes(1);
+
+    post.mockRejectedValueOnce(new Error("boom"));
+    await act(async () => {
+      await hook.result.current?.perform("verify", {}).catch(() => undefined);
+    });
+
+    expect(refreshMyDocuments).toHaveBeenCalledTimes(1);
     await hook.unmount();
   });
 

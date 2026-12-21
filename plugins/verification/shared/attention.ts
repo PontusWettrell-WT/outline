@@ -60,15 +60,25 @@ export function sortAttention(items: MyDocumentItem[]): MyDocumentItem[] {
       }
       switch (a.attention) {
         case AttentionKind.Outdated:
-          return timeOf(a.outdatedAt) - timeOf(b.outdatedAt);
+          return compareTimes(a.outdatedAt, b.outdatedAt);
         case AttentionKind.Expiring:
-          return timeOf(a.validUntil) - timeOf(b.validUntil);
+          return compareTimes(a.validUntil, b.validUntil);
         default:
           return a.title.localeCompare(b.title, undefined, {
             sensitivity: "base",
           });
       }
     });
+}
+
+/** Compares two optional times, a missing time last. Equal times give 0. */
+function compareTimes(a: string | null, b: string | null): number {
+  const left = timeOf(a);
+  const right = timeOf(b);
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
 }
 
 function timeOf(value: string | null): number {

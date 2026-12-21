@@ -111,6 +111,10 @@ const Reason = ({ item }: { item: MyDocumentItem }) => {
 
   const reason = item.outdatedReason;
   if (reason?.kind === OutdatedReasonKind.Flag) {
+    if (!reason.text && !reason.by) {
+      return <>{t("Flagged as outdated")}</>;
+    }
+
     return (
       <>
         {reason.text}

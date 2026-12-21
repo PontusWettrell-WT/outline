@@ -108,4 +108,30 @@ describe("sortAttention", () => {
       "beta",
     ]);
   });
+
+  it("keeps rows with the same missing time in a stable order", () => {
+    const items = [
+      item({
+        documentId: "none-a",
+        attention: AttentionKind.Outdated,
+        outdatedAt: null,
+      }),
+      item({
+        documentId: "none-b",
+        attention: AttentionKind.Outdated,
+        outdatedAt: null,
+      }),
+      item({
+        documentId: "dated",
+        attention: AttentionKind.Outdated,
+        outdatedAt: "2026-11-01T00:00:00.000Z",
+      }),
+    ];
+
+    expect(sortAttention(items).map((i) => i.documentId)).toEqual([
+      "dated",
+      "none-a",
+      "none-b",
+    ]);
+  });
 });

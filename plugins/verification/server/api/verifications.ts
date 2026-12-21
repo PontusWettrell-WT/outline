@@ -32,6 +32,8 @@ import {
   eligibleCollectionInclude,
   eligibleDocumentInclude,
   eligibleDocumentWhere,
+  listedCollectionAttributes,
+  listedDocumentAttributes,
 } from "../queries";
 import { presentVerification } from "../presenters/verification";
 import { VerificationRules } from "../VerificationRules";
@@ -85,13 +87,20 @@ router.post(
     if (groupIds.length) {
       ownedBy.push(
         { ownerGroupId: { [Op.in]: groupIds } },
-        { backupGroupId: { [Op.in]: groupIds } }
+        // A backup can only verify when the document has an owner.
+        {
+          backupGroupId: { [Op.in]: groupIds },
+          [Op.or]: [
+            { ownerUserId: { [Op.ne]: null } },
+            { ownerGroupId: { [Op.ne]: null } },
+          ],
+        }
       );
     }
 
     const verifications = await DocumentVerification.findAll({
       where: { teamId: user.teamId, [Op.or]: ownedBy },
-      include: [eligibleDocumentInclude(collectionIds)],
+      include: [eligibleDocumentInclude(collectionIds, true)],
     });
     const outdatedByIds = [
       ...new Set(verifications.flatMap((v) => v.outdatedById ?? [])),
@@ -115,6 +124,7 @@ router.post(
     ]);
     const lookups: MyDocumentLookups = {
       periods,
+      groupIds: new Set(groups.map((group) => group.id)),
       groupNames: new Map(groups.map((group) => [group.id, group.name])),
       outdatedBy: new Map(outdatedByUsers.map((u) => [u.id, u])),
     };
@@ -165,7 +175,9 @@ router.post(
         },
       },
       replacements: { teamId: user.teamId },
-      include: [eligibleCollectionInclude(collectionIds)],
+      include: [
+        eligibleCollectionInclude(collectionIds, listedCollectionAttributes),
+      ],
     };
 
     const { results, pagination: page } = await paginateQuery(
@@ -173,6 +185,7 @@ router.post(
       (opts) =>
         Document.unscoped().unsafeFindAll({
           ...options,
+          attributes: listedDocumentAttributes,
           order: [
             ["title", "ASC"],
             ["id", "ASC"],
