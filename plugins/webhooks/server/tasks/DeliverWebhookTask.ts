@@ -48,6 +48,7 @@ import {
 import { BaseTask } from "@server/queues/tasks/base/BaseTask";
 import type {
   AttachmentEvent,
+  ChangeRequestEvent,
   CollectionEvent,
   CollectionGroupEvent,
   CollectionUserEvent,
@@ -325,6 +326,14 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
       case "oauthClients.delete":
         // Ignored
         return;
+      case "changeRequests.create":
+      case "changeRequests.accept":
+      case "changeRequests.reject":
+      case "changeRequests.needs_rebase":
+      case "changeRequests.withdraw":
+      case "changeRequests.comment":
+        await this.handleChangeRequestEvent(subscription, event);
+        return;
       case "templates.create":
       case "templates.update":
       case "templates.delete":
@@ -337,6 +346,14 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
       default:
         assertUnreachable(event);
     }
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  private async handleChangeRequestEvent(
+    _subscription: WebhookSubscription,
+    _event: ChangeRequestEvent
+  ): Promise<void> {
+    // Delivered in a later change.
   }
 
   private async handleAttachmentEvent(

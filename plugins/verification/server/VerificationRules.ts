@@ -32,12 +32,23 @@ export class VerificationRules {
    * @returns the SHA-256 hex digest of the title and content.
    */
   static contentHash(document: Document): string {
-    const content = document.content
-      ? withoutComments(document.content)
-      : document.content;
+    return this.hashOf(document.title, document.content);
+  }
+
+  /**
+   * Computes the hash of a title and content, as `contentHash` does for a
+   * document. Content must come from the database so that JSONB key order is
+   * stable.
+   *
+   * @param title the document title.
+   * @param content the document content.
+   * @returns the SHA-256 hex digest of the title and content.
+   */
+  static hashOf(title: string, content: ProsemirrorData | null): string {
+    const normalized = content ? withoutComments(content) : content;
 
     return createHash("sha256")
-      .update(JSON.stringify({ title: document.title, content }))
+      .update(JSON.stringify({ title, content: normalized }))
       .digest("hex");
   }
 

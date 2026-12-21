@@ -19,6 +19,15 @@ async function reload(id: string) {
 }
 
 describe("VerificationRules", () => {
+  describe("hashOf", () => {
+    it("hashOf matches contentHash for a stored document", async () => {
+      const document = await reload((await buildDocument()).id);
+      expect(
+        VerificationRules.hashOf(document.title, document.content)
+      ).toEqual(VerificationRules.contentHash(document));
+    });
+  });
+
   describe("contentHash", () => {
     it("is stable across loads and changes with title and content", async () => {
       const document = await buildDocument();

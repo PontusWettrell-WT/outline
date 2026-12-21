@@ -16,6 +16,10 @@ import type {
   UnfurlResponse,
 } from "@shared/types";
 import type {
+  ChangeRequestEventName,
+  ChangeRequestStatus,
+} from "plugins/verification/shared/changeRequests";
+import type {
   OutdatedReasonKind,
   VerificationStatus,
 } from "plugins/verification/shared/types";
@@ -42,6 +46,7 @@ import type {
   Integration,
   Comment,
   Subscription,
+  ChangeRequest,
   View,
   Notification,
   Share,
@@ -320,6 +325,17 @@ export type DocumentEvent = BaseEvent<Document> &
     | AccessRequestEvent
   );
 
+export type ChangeRequestEvent = BaseEvent<ChangeRequest> & {
+  name: ChangeRequestEventName;
+  modelId: string;
+  documentId: string;
+  collectionId: string | null;
+  data: {
+    status: ChangeRequestStatus;
+    commentId?: string;
+  };
+};
+
 export type TemplateEvent = BaseEvent<Document> & {
   name:
     | "templates.create"
@@ -591,6 +607,7 @@ export type Event =
   | DocumentUserEvent
   | DocumentOwnerEvent
   | AccessRequestEvent
+  | ChangeRequestEvent
   | DocumentMovedEvent
   | DocumentGroupEvent
   | PinEvent

@@ -50,6 +50,10 @@ export { default as DocumentVerification } from "./DocumentVerification";
 
 export { default as VerificationPeriod } from "./VerificationPeriod";
 
+export { default as ChangeRequest } from "./ChangeRequest";
+
+export { default as ChangeRequestComment } from "./ChangeRequestComment";
+
 export { default as Reaction } from "./Reaction";
 
 export { default as Revision } from "./Revision";

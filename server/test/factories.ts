@@ -4,6 +4,8 @@ import { Node } from "prosemirror-model";
 import type { InferCreationAttributes } from "sequelize";
 import type { DeepPartial } from "utility-types";
 import { randomUUID } from "node:crypto";
+import { ChangeRequestStatus } from "plugins/verification/shared/changeRequests";
+import { VerificationRules } from "plugins/verification/server/VerificationRules";
 import { randomString } from "@shared/random";
 import { Hour } from "@shared/utils/time";
 import type { ProsemirrorData, ReactionSummary } from "@shared/types";
@@ -45,6 +47,8 @@ import {
   SearchQuery,
   Pin,
   DocumentVerification,
+  ChangeRequest,
+  ChangeRequestComment,
   Comment,
   Import,
   OAuthAuthorizationCode,
@@ -879,6 +883,75 @@ export async function buildDocumentVerification(
   }
 
   return DocumentVerification.create(overrides);
+}
+
+export async function buildChangeRequest(
+  overrides: Partial<ChangeRequest> = {}
+): Promise<ChangeRequest> {
+  if (!overrides.teamId) {
+    const team = await buildTeam();
+    overrides.teamId = team.id;
+  }
+
+  if (!overrides.documentId) {
+    const document = await buildDocument({ teamId: overrides.teamId });
+    overrides.documentId = document.id;
+  }
+
+  const document = await Document.findByPk(overrides.documentId, {
+    rejectOnEmpty: true,
+  });
+
+  if (
+    overrides.authorUserId === undefined &&
+    overrides.authorServiceName === undefined
+  ) {
+    const author = await buildUser({ teamId: overrides.teamId });
+    overrides.authorUserId = author.id;
+  }
+
+  if (!overrides.createdById) {
+    overrides.createdById =
+      overrides.authorUserId ??
+      (await buildUser({ teamId: overrides.teamId })).id;
+  }
+
+  return ChangeRequest.create({
+    status: ChangeRequestStatus.Open,
+    baseTitle: document.title,
+    baseContent: document.content ?? undefined,
+    baseHash: VerificationRules.hashOf(document.title, document.content),
+    title: document.title,
+    content: document.content ?? undefined,
+    ...overrides,
+  });
+}
+
+export async function buildChangeRequestComment(
+  overrides: Partial<ChangeRequestComment> = {}
+): Promise<ChangeRequestComment> {
+  if (!overrides.changeRequestId) {
+    const request = await buildChangeRequest({ teamId: overrides.teamId });
+    overrides.changeRequestId = request.id;
+    overrides.teamId = request.teamId;
+  }
+
+  if (!overrides.teamId) {
+    const request = await ChangeRequest.findByPk(overrides.changeRequestId, {
+      rejectOnEmpty: true,
+    });
+    overrides.teamId = request.teamId;
+  }
+
+  if (!overrides.userId) {
+    const user = await buildUser({ teamId: overrides.teamId });
+    overrides.userId = user.id;
+  }
+
+  return ChangeRequestComment.create({
+    text: faker.lorem.sentence(),
+    ...overrides,
+  });
 }
 
 export async function buildOAuthClient(overrides: Partial<OAuthClient> = {}) {
