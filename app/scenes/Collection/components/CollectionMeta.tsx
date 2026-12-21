@@ -10,6 +10,7 @@ import Flex from "~/components/Flex";
 import { HeaderMeta, Separator } from "~/components/HeaderMeta";
 import OwnersLabel from "~/components/OwnersLabel";
 import Tooltip from "~/components/Tooltip";
+import { VerificationCoverage } from "~/components/Verification/VerificationCoverage";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useStores from "~/hooks/useStores";
 
@@ -81,6 +82,7 @@ export const CollectionMeta = observer(function CollectionMeta_({
         <Separator />
         {t("{{ count }} document", { count: documentCount ?? 0 })}
       </DocumentCount>
+      <VerificationCoverage collectionId={collection.id} leadingSeparator />
       {collection.ownerIds.length > 0 && (
         <span>
           <Separator />

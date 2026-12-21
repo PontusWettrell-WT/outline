@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useMergeRefs } from "react-merge-refs";
 import { useLocation, useRouteMatch } from "react-router-dom";
 import styled from "styled-components";
+import { s } from "@shared/styles";
 import Text from "@shared/components/Text";
 import type { CommentAnchor } from "@shared/editor/commands/comment";
 import { richExtensions, withComments } from "@shared/editor/nodes";
@@ -24,6 +25,7 @@ import { headerMetaStyles } from "~/components/HeaderMeta";
 import PlaceholderDocument from "~/components/PlaceholderDocument";
 import Time from "~/components/Time";
 import { VerificationBadge } from "~/components/Verification/VerificationBadge";
+import { VerificationCoverage } from "~/components/Verification/VerificationCoverage";
 import { withUIExtensions } from "~/editor/extensions";
 import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useCurrentUser from "~/hooks/useCurrentUser";
@@ -260,7 +262,12 @@ function DocumentEditor(props: Props) {
         />
       ) : null}
       {!shareId && !rest.template ? (
-        <VerificationBadge document={document as Document} />
+        <VerificationRow>
+          <VerificationBadge document={document as Document} />
+          <CoverageMeta>
+            <VerificationCoverage documentId={document.id} />
+          </CoverageMeta>
+        </VerificationRow>
       ) : null}
       {/* The editor core loads lazily and can suspend after the title and
           meta above have mounted. A nested boundary prevents that suspension
@@ -311,6 +318,28 @@ function DocumentEditor(props: Props) {
 
 const SharedMeta = styled(Text)`
   ${headerMetaStyles}
+`;
+
+// Holds the verification badge and the coverage of the pages below on one line.
+const VerificationRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+`;
+
+// Matches the badge's own spacing so that both sit on the same baseline; it is
+// hidden while the coverage renders nothing so it takes no space in the row.
+const CoverageMeta = styled.div`
+  display: flex;
+  align-items: center;
+  margin: -12px 0 12px;
+  font-size: 14px;
+  color: ${s("textTertiary")};
+
+  &:empty {
+    display: none;
+  }
 `;
 
 export default observer(DocumentEditor);
