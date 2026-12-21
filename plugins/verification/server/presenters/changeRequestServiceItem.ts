@@ -1,11 +1,11 @@
 import env from "@server/env";
-import { User } from "@server/models";
+import { Document, User } from "@server/models";
 import type {
   ChangeRequest,
   ChangeRequestComment,
-  Document,
   DocumentVerification,
 } from "@server/models";
+import { can } from "@server/policies";
 import type {
   ChangeRequestEventName,
   ChangeRequestServiceItem,
@@ -42,9 +42,13 @@ export async function presentChangeRequestServiceItem({
     comment ? User.findByPk(comment.userId) : null,
   ]);
 
-  // Service authors have no email, so they get none.
+  // Service authors have no email, so they get none. An author who can no
+  // longer read the document gets none either.
   const authorRecipients: VerificationServiceOwner[] =
-    author && !author.suspendedAt && author.email
+    author &&
+    !author.suspendedAt &&
+    author.email &&
+    (await canRead(author, document))
       ? [{ name: author.name, email: author.email }]
       : [];
 
@@ -94,4 +98,18 @@ export async function presentChangeRequestServiceItem({
     statusChangedAt: request.statusChangedAt?.toISOString() ?? null,
     recipients,
   };
+}
+
+/**
+ * Whether a user can read a document, loaded with the user's memberships.
+ *
+ * @param user the user.
+ * @param document the document.
+ * @returns true if the user can read it.
+ */
+async function canRead(user: User, document: Document): Promise<boolean> {
+  const withMembership = await Document.findByPk(document.id, {
+    userId: user.id,
+  });
+  return !!withMembership && can(user, "read", withMembership);
 }

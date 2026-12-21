@@ -733,6 +733,43 @@ describe("#verifications.serviceChangeRequest", () => {
     ]);
   });
 
+  it("leaves out an author who can no longer read the document", async () => {
+    const ctx = await setup();
+    const { request } = await build(ctx, {
+      status: ChangeRequestStatus.Rejected,
+      rejectReason: "Not now",
+      statusChangedAt: new Date(),
+    });
+    const comment = await buildChangeRequestComment({
+      changeRequestId: request.id,
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      text: "Looks fine",
+    });
+    // The collection becomes private: only its members, the owner, can read.
+    await ctx.collection.update({ permission: null });
+
+    const rejected = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      { body: { changeRequestId: request.id, event: "changeRequests.reject" } }
+    );
+    expect((await rejected.json()).data.recipients).toEqual([]);
+
+    const commented = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      {
+        body: {
+          changeRequestId: request.id,
+          event: "changeRequests.comment",
+          commentId: comment.id,
+        },
+      }
+    );
+    expect((await commented.json()).data.recipients).toEqual([]);
+  });
+
   it("returns no recipients for a service author's accept", async () => {
     const ctx = await setup();
     const { document } = await buildVerified(ctx, 1);
