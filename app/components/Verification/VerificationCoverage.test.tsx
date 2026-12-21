@@ -94,6 +94,20 @@ describe("VerificationCoverage", () => {
     await most.unmount();
   });
 
+  it("rounds down without floating point error", async () => {
+    const half = await renderCoverage(
+      makeCoverage({ verified: 29, total: 50 })
+    );
+    expect(half.container.textContent).toContain("58%");
+    await half.unmount();
+
+    const hundred = await renderCoverage(
+      makeCoverage({ verified: 29, total: 100 })
+    );
+    expect(hundred.container.textContent).toContain("29%");
+    await hundred.unmount();
+  });
+
   it("renders nothing when there are no pages", async () => {
     const { container, unmount } = await renderCoverage(
       makeCoverage({ verified: 0, total: 0 }),

@@ -44,7 +44,7 @@ export function VerificationCoverage({
     return null;
   }
 
-  const percent = Math.floor((coverage.verified / coverage.total) * 100);
+  const percent = Math.floor((coverage.verified * 100) / coverage.total);
   const remaining = coverage.notVerifiedCount - coverage.notVerified.length;
   const label = `${t("{{ verified }} of {{ total }} pages verified", {
     verified: coverage.verified,
