@@ -195,6 +195,18 @@ describe("Review", () => {
     expect(stale.button("Update")).toBeDefined();
   });
 
+  it("uses neutral copy for needs_rebase when the viewer is not the author", async () => {
+    const { container } = await render(
+      makeRequest({ status: "needs_rebase" as never }, { reject: true })
+    );
+    expect(container.textContent).not.toContain(
+      "The document changed since you proposed this"
+    );
+    expect(container.textContent).toContain(
+      "The document changed since this was proposed"
+    );
+  });
+
   it("shows who rejected a request and why, and hides comments for drafts", async () => {
     const { container } = await render(
       makeRequest({

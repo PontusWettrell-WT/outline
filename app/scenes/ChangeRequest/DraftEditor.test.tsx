@@ -2,7 +2,7 @@ import * as React from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type * as ReactI18next from "react-i18next";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route } from "react-router-dom";
 import { ThemeProvider } from "styled-components";
 import { buildLightTheme } from "@shared/styles/theme";
 import type { ChangeRequestItem } from "../../../plugins/verification/shared/changeRequests";
@@ -78,7 +78,13 @@ async function render(
   const draw = (extra: Partial<React.ComponentProps<typeof DraftEditor>>) =>
     act(async () => {
       root.render(
-        <MemoryRouter>
+        <MemoryRouter initialEntries={["/change-requests/cr-1"]}>
+          <Route
+            path="*"
+            render={({ location }) => (
+              <span data-testid="location">{location.pathname}</span>
+            )}
+          />
           <ThemeProvider theme={buildLightTheme({})}>
             <DraftEditor
               request={makeRequest()}
@@ -96,7 +102,9 @@ async function render(
     [...container.querySelectorAll("button")].find(
       (b) => b.textContent === label
     ) as HTMLButtonElement | undefined;
-  return { container, perform, draw, button, root };
+  const location = () =>
+    container.querySelector("[data-testid=location]")?.textContent;
+  return { container, perform, draw, button, root, location };
 }
 
 describe("DraftEditor", () => {
@@ -217,5 +225,69 @@ describe("DraftEditor", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("keeps an edit waiting to be saved when Update fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const editedDoc = { type: "doc", content: [{ type: "blockquote" }] };
+      const { perform, button } = await render({
+        request: makeRequest({ summary: "Because" }),
+        conflict: true,
+      });
+      const onChange = editorProps.current.onChange as (
+        value: () => unknown
+      ) => void;
+      await act(async () => {
+        onChange(() => editedDoc);
+      });
+
+      perform.mockResolvedValueOnce(undefined);
+      await act(async () => {
+        button("Update")!.click();
+      });
+      expect(perform).toHaveBeenCalledWith("rebase");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(perform).toHaveBeenCalledWith(
+        "update",
+        expect.objectContaining({ content: editedDoc })
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers Update when the server says the document changed", async () => {
+    const { container, button } = await render({
+      request: makeRequest({
+        abilities: { edit: true, rebase: true } as never,
+      }),
+    });
+    expect(container.textContent).toContain(
+      "The document changed while you were writing"
+    );
+    expect(button("Update")).toBeDefined();
+  });
+
+  it("stays on the page when Withdraw fails", async () => {
+    const { perform, button, location } = await render();
+    perform.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      button("Withdraw")!.click();
+    });
+    expect(perform).toHaveBeenCalledWith("withdraw");
+    expect(location()).toBe("/change-requests/cr-1");
+  });
+
+  it("leaves for the document once a Draft is withdrawn", async () => {
+    const { perform, button, location } = await render();
+    // A Draft that was never submitted is deleted: no item comes back.
+    perform.mockResolvedValueOnce(null);
+    await act(async () => {
+      button("Withdraw")!.click();
+    });
+    expect(location()).toBe("/doc/hello-abc");
   });
 });

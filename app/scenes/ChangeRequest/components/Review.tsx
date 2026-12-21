@@ -36,7 +36,7 @@ function Review({ request, perform, reload, conflictMessage }: Props) {
   const { abilities } = request;
 
   const run = React.useCallback(
-    async (action: () => Promise<ChangeRequestItem | null>) => {
+    async (action: () => Promise<ChangeRequestItem | null | undefined>) => {
       setBusy(true);
       try {
         return await action();
@@ -118,7 +118,10 @@ function Review({ request, perform, reload, conflictMessage }: Props) {
 
       {request.status === ChangeRequestStatus.NeedsRebase && (
         <Notice role="alert">
-          {t("The document changed since you proposed this")}
+          {/* Only the author can update the request. */}
+          {abilities.rebase
+            ? t("The document changed since you proposed this")
+            : t("The document changed since this was proposed")}
         </Notice>
       )}
       {conflictMessage && <Notice role="alert">{conflictMessage}</Notice>}

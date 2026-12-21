@@ -128,12 +128,12 @@ function DraftEditor({ request, perform, conflict }: Props) {
 
   const handleUpdate = React.useCallback(async () => {
     setBusy(true);
-    // Edits made before the rebase are against the old base: drop them.
+    // No save while rebasing, it would land on the new base.
     clearTimeout(timer.current);
-    dirty.current = false;
     try {
       const rebased = await perform("rebase");
       if (rebased) {
+        // Edits made before the rebase are against the old base: drop them.
         clearTimeout(timer.current);
         dirty.current = false;
         latest.current = {
@@ -143,25 +143,32 @@ function DraftEditor({ request, perform, conflict }: Props) {
         };
         setTitle(rebased.title);
         setEditorKey((key) => key + 1);
+      } else if (dirty.current) {
+        // The rebase failed: the pending edit is still saved.
+        schedule();
       }
     } finally {
       setBusy(false);
     }
-  }, [perform]);
+  }, [perform, schedule]);
 
   const handleWithdraw = React.useCallback(async () => {
     setBusy(true);
     clearTimeout(timer.current);
     dirty.current = false;
     try {
-      await perform("withdraw");
-      history.push(request.documentUrl);
+      // A withdrawn Draft is deleted, so success may return no request.
+      if ((await perform("withdraw")) !== undefined) {
+        history.push(request.documentUrl);
+      }
     } finally {
       setBusy(false);
     }
   }, [perform, history, request.documentUrl]);
 
   const previous = request.previousProposal;
+  // The submit was refused, or the server already knows the document changed.
+  const documentChanged = conflict || request.abilities.rebase;
 
   return (
     <Flex column gap={16}>
@@ -175,7 +182,7 @@ function DraftEditor({ request, perform, conflict }: Props) {
           />
         </section>
       )}
-      {conflict && (
+      {documentChanged && (
         <Banner role="alert">
           <Text as="span">{t("The document changed while you were writing")}</Text>
           <Button onClick={handleUpdate} disabled={busy} neutral>

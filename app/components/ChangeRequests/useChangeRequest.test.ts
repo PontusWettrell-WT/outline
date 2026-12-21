@@ -81,14 +81,23 @@ describe("useChangeRequest", () => {
     await unmount();
   });
 
-  it("returns null and toasts on an error", async () => {
+  it("refreshes My documents after rebase", async () => {
+    const { ref, unmount } = await renderHook();
+    await act(async () => {
+      await ref.current!.perform("rebase");
+    });
+    expect(refreshMyDocuments).toHaveBeenCalledTimes(1);
+    await unmount();
+  });
+
+  it("returns undefined and toasts on an error", async () => {
     const { ref, unmount } = await renderHook();
     post.mockRejectedValueOnce(new Error("Nope"));
-    let result: ChangeRequestItem | null = item();
+    let result: ChangeRequestItem | null | undefined = item();
     await act(async () => {
       result = await ref.current!.perform("accept");
     });
-    expect(result).toBeNull();
+    expect(result).toBeUndefined();
     expect(toastError).toHaveBeenCalledWith("Nope");
     expect(refreshMyDocuments).not.toHaveBeenCalled();
     expect(ref.current?.conflict).toBe(false);
@@ -98,9 +107,11 @@ describe("useChangeRequest", () => {
   it("flags a conflict instead of toasting", async () => {
     const { ref, unmount } = await renderHook();
     post.mockRejectedValueOnce(new ConflictError("changed"));
+    let result: ChangeRequestItem | null | undefined = item();
     await act(async () => {
-      await ref.current!.perform("submit");
+      result = await ref.current!.perform("submit");
     });
+    expect(result).toBeUndefined();
     expect(ref.current?.conflict).toBe(true);
     expect(toastError).not.toHaveBeenCalled();
     await unmount();

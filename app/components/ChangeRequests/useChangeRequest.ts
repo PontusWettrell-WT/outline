@@ -17,14 +17,20 @@ export type ChangeRequestAction =
 const REFRESHING_ACTIONS: ChangeRequestAction[] = [
   "submit",
   "withdraw",
+  "rebase",
   "accept",
   "reject",
 ];
 
+/**
+ * Runs an action on the change request. Resolves to the updated request, to
+ * null when the action succeeded without one (a withdrawn Draft is deleted),
+ * or to undefined when the action failed.
+ */
 export type PerformChangeRequestAction = (
   action: ChangeRequestAction,
   body?: object
-) => Promise<ChangeRequestItem | null>;
+) => Promise<ChangeRequestItem | null | undefined>;
 
 /**
  * Loads a change request and performs actions on it.
@@ -79,7 +85,7 @@ export function useChangeRequest(id: string) {
         } else {
           toast.error(err instanceof Error ? err.message : String(err));
         }
-        return null;
+        return undefined;
       }
     },
     [id]
