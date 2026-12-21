@@ -33,15 +33,24 @@ vi.mock("~/components/Button", async (importOriginal) => ({
     children,
     onClick,
     disabled,
+    to,
+    "aria-label": ariaLabel,
   }: {
     children: React.ReactNode;
     onClick: () => void;
     disabled?: boolean;
-  }) => (
-    <button type="button" onClick={onClick} disabled={disabled}>
-      {children}
-    </button>
-  ),
+    to?: string;
+    "aria-label"?: string;
+  }) =>
+    to ? (
+      <a href={to} aria-label={ariaLabel}>
+        {children}
+      </a>
+    ) : (
+      <button type="button" onClick={onClick} disabled={disabled}>
+        {children}
+      </button>
+    ),
 }));
 vi.mock("~/components/Scene", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
@@ -216,8 +225,18 @@ describe("MyDocuments", () => {
     expect(rows[0].querySelector("a")?.getAttribute("href")).toBe(
       "/change-requests/cr1"
     );
+    const review = rows[0].querySelector(
+      'a[aria-label="Review the change request to Handbook page"]'
+    );
+    expect(review?.textContent).toBe("Review");
+    expect(review?.getAttribute("href")).toBe("/change-requests/cr1");
     expect(rows[1].textContent).toContain("Change request needs an update");
     expect(rows[1].textContent).toContain("· New wording");
+    const update = rows[1].querySelector(
+      'a[aria-label="Update the change request to Policy"]'
+    );
+    expect(update?.textContent).toBe("Update");
+    expect(update?.getAttribute("href")).toBe("/change-requests/cr2");
     expect(rows[2].textContent).toContain("Pricing");
     expect(container.textContent).not.toContain(
       "Nothing needs your attention."

@@ -74,6 +74,7 @@ const ChangeRequestRow = React.memo(function ChangeRequestRow({
   item: MyChangeRequestItem;
 }) {
   const { t } = useTranslation();
+  const needsUpdate = item.kind === ChangeRequestAttentionKind.NeedsUpdate;
 
   return (
     <Row>
@@ -85,12 +86,28 @@ const ChangeRequestRow = React.memo(function ChangeRequestRow({
           {item.collectionName}
         </Text>
         <Text as="p" type="secondary" size="small">
-          {item.kind === ChangeRequestAttentionKind.NeedsUpdate
+          {needsUpdate
             ? t("Change request needs an update")
             : t("Review change request")}
           {item.summary ? ` · ${item.summary}` : ""}
         </Text>
       </Main>
+      <Button
+        as={Link}
+        to={changeRequestPath(item.changeRequestId)}
+        aria-label={
+          needsUpdate
+            ? t("Update the change request to {{ title }}", {
+                title: item.documentTitle,
+              })
+            : t("Review the change request to {{ title }}", {
+                title: item.documentTitle,
+              })
+        }
+        neutral={needsUpdate}
+      >
+        {needsUpdate ? t("Update") : t("Review")}
+      </Button>
     </Row>
   );
 });
