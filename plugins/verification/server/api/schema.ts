@@ -179,3 +179,11 @@ export const VerificationsMineSchema = BaseSchema.extend({
 });
 
 export type VerificationsMineReq = z.infer<typeof VerificationsMineSchema>;
+
+export const VerificationsUnownedSchema = BaseSchema.extend({
+  body: z.object({}),
+});
+
+export type VerificationsUnownedReq = z.infer<
+  typeof VerificationsUnownedSchema
+>;

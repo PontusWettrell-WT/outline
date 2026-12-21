@@ -1,5 +1,5 @@
 import Router from "@koa/router";
-import { Op } from "sequelize";
+import { Op, Sequelize } from "sequelize";
 import type { WhereOptions } from "sequelize";
 import { AuthorizationError, ValidationError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
@@ -14,15 +14,25 @@ import {
   User,
   VerificationPeriod,
 } from "@server/models";
+import pagination, {
+  paginateQuery,
+} from "@server/routes/api/middlewares/pagination";
 import { authorize } from "@server/policies";
 import { AuthenticationType } from "@server/types";
 import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
 import { sortAttention } from "../../shared/attention";
-import type { MyDocumentsResponse } from "../../shared/types";
+import type {
+  MyDocumentsResponse,
+  UnownedDocumentItem,
+} from "../../shared/types";
 import type { MyDocumentLookups } from "../presenters/myDocument";
 import { presentMyDocument } from "../presenters/myDocument";
-import { eligibleDocumentInclude } from "../queries";
+import {
+  eligibleCollectionInclude,
+  eligibleDocumentInclude,
+  eligibleDocumentWhere,
+} from "../queries";
 import { presentVerification } from "../presenters/verification";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
@@ -124,6 +134,75 @@ router.post(
       documents,
     };
     ctx.body = { data };
+  }
+);
+
+router.post(
+  "verifications.unowned",
+  auth(),
+  pagination(),
+  validate(T.VerificationsUnownedSchema),
+  async (ctx: Context<T.VerificationsUnownedReq>) => {
+    const { user } = ctx.auth;
+
+    if (!user.isAdmin) {
+      throw AuthorizationError("Admin role required");
+    }
+
+    // oxlint-disable-next-line access/no-direct-collection-ids -- restricts the include of the eligible collection, which cannot use accessibleWhere
+    const collectionIds = await user.collectionIds();
+    // Reads are restricted to the collections the admin can read by the include.
+    const options = {
+      where: {
+        ...eligibleDocumentWhere,
+        teamId: user.teamId,
+        id: {
+          [Op.notIn]: Sequelize.literal(
+            `(SELECT "documentId" FROM "document_verifications"
+              WHERE "teamId" = :teamId
+              AND ("ownerUserId" IS NOT NULL OR "ownerGroupId" IS NOT NULL))`
+          ),
+        },
+      },
+      replacements: { teamId: user.teamId },
+      include: [eligibleCollectionInclude(collectionIds)],
+    };
+
+    const { results, pagination: page } = await paginateQuery(
+      ctx,
+      (opts) =>
+        Document.unscoped().unsafeFindAll({
+          ...options,
+          order: [
+            ["title", "ASC"],
+            ["id", "ASC"],
+          ],
+          offset: opts.offset,
+          limit: opts.limit,
+        }),
+      () => Document.unscoped().unsafeCount(options)
+    );
+
+    const verifications = results.length
+      ? await DocumentVerification.findAll({
+          where: {
+            teamId: user.teamId,
+            documentId: results.map((document) => document.id),
+          },
+        })
+      : [];
+    const unownedAtByDocument = new Map(
+      verifications.map((v) => [v.documentId, v.unownedAt])
+    );
+
+    const data: UnownedDocumentItem[] = results.map((document) => ({
+      documentId: document.id,
+      title: document.title,
+      url: document.url,
+      collectionName: document.collection?.name ?? "",
+      unownedAt: unownedAtByDocument.get(document.id)?.toISOString() ?? null,
+    }));
+    ctx.body = { pagination: page, data };
   }
 );
 

@@ -25,6 +25,7 @@ import {
   OutdatedReasonKind,
   VerificationStatus,
   type MyDocumentItem,
+  type UnownedDocumentItem,
 } from "../../shared/types";
 import { VerificationRules } from "../VerificationRules";
 
@@ -1173,5 +1174,125 @@ describe("#verifications.mine", () => {
     const res = await server.post("/api/verifications.mine", { body: {} });
 
     expect(res.status).toEqual(401);
+  });
+});
+
+describe("#verifications.unowned", () => {
+  it("lists eligible documents with no row and with a row without owner", async () => {
+    const { team, creator, collection, document } = await setup();
+    const admin = await buildAdmin({ teamId: team.id });
+    const unownedAt = new Date();
+    const withRow = await buildDocument({
+      teamId: team.id,
+      userId: creator.id,
+      collectionId: collection.id,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: withRow.id,
+      unownedAt,
+    });
+    const owned = await buildDocument({
+      teamId: team.id,
+      userId: creator.id,
+      collectionId: collection.id,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: owned.id,
+      ownerUserId: creator.id,
+    });
+
+    const res = await server.post("/api/verifications.unowned", admin, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.pagination.total).toEqual(2);
+    const items: UnownedDocumentItem[] = body.data;
+    expect(items.map((item) => item.documentId).sort()).toEqual(
+      [document.id, withRow.id].sort()
+    );
+    const noRow = items.find((item) => item.documentId === document.id);
+    const row = items.find((item) => item.documentId === withRow.id);
+    expect(noRow?.unownedAt).toBeNull();
+    expect(row?.unownedAt).toEqual(unownedAt.toISOString());
+    expect(row?.collectionName).toEqual(collection.name);
+    expect(row?.title).toEqual(withRow.title);
+    expect(row?.url).toEqual(withRow.url);
+  });
+
+  it("excludes documents in a private collection the admin cannot read", async () => {
+    const { team, creator } = await setup();
+    const admin = await buildAdmin({ teamId: team.id });
+    const privateCollection = await buildCollection({
+      teamId: team.id,
+      userId: creator.id,
+      permission: null,
+    });
+    const hidden = await buildDocument({
+      teamId: team.id,
+      userId: creator.id,
+      collectionId: privateCollection.id,
+    });
+
+    const res = await server.post("/api/verifications.unowned", admin, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(
+      body.data.map((item: UnownedDocumentItem) => item.documentId)
+    ).not.toContain(hidden.id);
+    expect(body.pagination.total).toEqual(1);
+  });
+
+  it("returns 403 for a non-admin", async () => {
+    const { team } = await setup();
+    const user = await buildUser({ teamId: team.id });
+
+    const res = await server.post("/api/verifications.unowned", user, {
+      body: {},
+    });
+
+    expect(res.status).toEqual(403);
+  });
+
+  it("paginates", async () => {
+    const team = await buildTeam();
+    const admin = await buildAdmin({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      userId: admin.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    for (const title of ["A", "B", "C"]) {
+      await buildDocument({
+        teamId: team.id,
+        userId: admin.id,
+        collectionId: collection.id,
+        title,
+      });
+    }
+
+    const first = await server.post("/api/verifications.unowned", admin, {
+      body: { limit: 2 },
+    });
+    const firstBody = await first.json();
+    const second = await server.post("/api/verifications.unowned", admin, {
+      body: { limit: 2, offset: 2 },
+    });
+    const secondBody = await second.json();
+
+    expect(first.status).toEqual(200);
+    expect(firstBody.data.map((i: UnownedDocumentItem) => i.title)).toEqual([
+      "A",
+      "B",
+    ]);
+    expect(secondBody.data.map((i: UnownedDocumentItem) => i.title)).toEqual([
+      "C",
+    ]);
   });
 });
