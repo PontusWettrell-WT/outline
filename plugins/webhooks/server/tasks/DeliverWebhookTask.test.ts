@@ -6,17 +6,22 @@ import {
   type StrictRequest,
 } from "msw";
 import { server } from "@server/test/msw";
-import { Revision, WebhookDelivery } from "@server/models";
+import { Document, Revision, WebhookDelivery } from "@server/models";
+import { can } from "@server/policies";
 import {
+  buildAdmin,
+  buildAttachment,
   buildCollection,
   buildComment,
   buildDocument,
+  buildDraftDocument,
   buildPersonalCollection,
   buildUser,
   buildWebhookDelivery,
   buildWebhookSubscription,
 } from "@server/test/factories";
 import type {
+  AttachmentEvent,
   CommentEvent,
   DocumentEvent,
   RevisionEvent,
@@ -139,6 +144,127 @@ describe("DeliverWebhookTask", () => {
     ).toBe(0);
   });
 
+  it("should not deliver events for a draft document", async () => {
+    const author = await buildUser();
+    const admin = await buildAdmin({ teamId: author.teamId });
+    const subscription = await buildWebhookSubscription({
+      teamId: author.teamId,
+      createdById: admin.id,
+      url: "http://example.com",
+      events: ["*"],
+    });
+    const collection = await buildCollection({
+      teamId: author.teamId,
+      userId: author.id,
+    });
+    const draft = await buildDraftDocument({
+      teamId: author.teamId,
+      userId: author.id,
+      collectionId: collection.id,
+      text: "secret draft text",
+    });
+    const document = await Document.findByPk(draft.id, { userId: admin.id });
+    expect(can(admin, "read", document)).toBe(false);
+
+    const comment = await buildComment({
+      userId: author.id,
+      documentId: draft.id,
+    });
+    const revision = await Revision.buildFromDocument(draft).save();
+    const attachment = await buildAttachment({
+      teamId: author.teamId,
+      userId: author.id,
+      documentId: draft.id,
+    });
+    const captured = captureWebhook("http://example.com");
+
+    const base = { teamId: author.teamId, actorId: author.id, ip };
+    const events: (
+      | DocumentEvent
+      | CommentEvent
+      | RevisionEvent
+      | AttachmentEvent
+    )[] = [
+      {
+        ...base,
+        name: "documents.create",
+        documentId: draft.id,
+        collectionId: collection.id,
+      },
+      {
+        ...base,
+        name: "documents.update",
+        documentId: draft.id,
+        collectionId: collection.id,
+        createdAt: new Date().toISOString(),
+        data: { done: true },
+      },
+      {
+        ...base,
+        name: "comments.create",
+        modelId: comment.id,
+        documentId: draft.id,
+      },
+      {
+        ...base,
+        name: "revisions.create",
+        modelId: revision.id,
+        documentId: draft.id,
+      },
+      {
+        ...base,
+        name: "attachments.create",
+        modelId: attachment.id,
+        data: { name: attachment.name },
+      },
+    ];
+    for (const event of events) {
+      await new DeliverWebhookTask().perform({
+        subscriptionId: subscription.id,
+        event,
+      });
+    }
+
+    expect(captured.length).toBe(0);
+  });
+
+  it("should deliver documents.publish once the draft is published", async () => {
+    const user = await buildUser();
+    const subscription = await buildWebhookSubscription({
+      teamId: user.teamId,
+      createdById: user.id,
+      url: "http://example.com",
+      events: ["*"],
+    });
+    const collection = await buildCollection({
+      teamId: user.teamId,
+      userId: user.id,
+    });
+    const document = await buildDraftDocument({
+      teamId: user.teamId,
+      userId: user.id,
+      collectionId: collection.id,
+    });
+    await document.update({ publishedAt: new Date() });
+    const captured = captureWebhook("http://example.com");
+
+    const event: DocumentEvent = {
+      name: "documents.publish",
+      documentId: document.id,
+      collectionId: collection.id,
+      teamId: user.teamId,
+      actorId: user.id,
+      ip,
+    };
+    await new DeliverWebhookTask().perform({
+      subscriptionId: subscription.id,
+      event,
+    });
+
+    expect(captured.length).toBe(1);
+    expect(JSON.parse(captured[0].body).payload.id).toBe(document.id);
+  });
+
   it("should hit the subscription url and record a delivery", async () => {
     const subscription = await buildWebhookSubscription({
       url: "http://example.com",
@@ -181,6 +307,67 @@ describe("DeliverWebhookTask", () => {
     expect(delivery.status).toBe("success");
     expect(delivery.statusCode).toBe(200);
     expect(delivery.responseBody).toEqual("SUCCESS");
+  });
+
+  it("should truncate stored response bodies", async () => {
+    const subscription = await buildWebhookSubscription({
+      url: "http://example.com",
+      events: ["*"],
+    });
+    const signedInUser = await buildUser({ teamId: subscription.teamId });
+    captureWebhook(
+      "http://example.com",
+      () => new HttpResponse("a".repeat(5000), { status: 200 })
+    );
+
+    await new DeliverWebhookTask().perform({
+      subscriptionId: subscription.id,
+      event: {
+        name: "users.signin",
+        userId: signedInUser.id,
+        teamId: subscription.teamId,
+        actorId: signedInUser.id,
+        ip,
+      },
+    });
+
+    const delivery = await WebhookDelivery.findOne({
+      where: { webhookSubscriptionId: subscription.id },
+      rejectOnEmpty: true,
+    });
+    expect(delivery.status).toBe("success");
+    expect(delivery.responseBody).toEqual("a".repeat(1024));
+  });
+
+  it("should not read response bodies over the size limit", async () => {
+    const subscription = await buildWebhookSubscription({
+      url: "http://example.com",
+      events: ["*"],
+    });
+    const signedInUser = await buildUser({ teamId: subscription.teamId });
+    captureWebhook(
+      "http://example.com",
+      () => new HttpResponse("a".repeat(128 * 1024), { status: 200 })
+    );
+
+    await new DeliverWebhookTask().perform({
+      subscriptionId: subscription.id,
+      event: {
+        name: "users.signin",
+        userId: signedInUser.id,
+        teamId: subscription.teamId,
+        actorId: signedInUser.id,
+        ip,
+      },
+    });
+
+    const delivery = await WebhookDelivery.findOne({
+      where: { webhookSubscriptionId: subscription.id },
+      rejectOnEmpty: true,
+    });
+    expect(delivery.status).toBe("success");
+    expect(delivery.statusCode).toBe(200);
+    expect(delivery.responseBody).toEqual("");
   });
 
   it("should hit the subscription url with signature header", async () => {

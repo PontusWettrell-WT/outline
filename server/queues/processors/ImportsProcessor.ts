@@ -88,7 +88,7 @@ export default abstract class ImportsProcessor<
           rejectOnEmpty: true,
           paranoid: false,
           transaction,
-          lock: transaction.LOCK.UPDATE,
+          lock: { level: transaction.LOCK.NO_KEY_UPDATE, of: Import },
         });
 
         if (
@@ -167,11 +167,20 @@ export default abstract class ImportsProcessor<
    * @returns Promise that resolves when the creation flow setup is done.
    */
   private async onCreation(importModel: Import<T>, transaction: Transaction) {
-    if (!importModel.input.length) {
+    const tasksInput = importModel.input.length
+      ? await this.buildTasksInput(importModel, transaction)
+      : [];
+
+    // Without tasks nothing would move the import out of its current state.
+    if (!tasksInput.length) {
+      importModel.state = ImportState.Errored;
+      importModel.error = "Nothing to import";
+      await importModel.saveWithCtx(
+        createContext({ user: importModel.createdBy, transaction })
+      );
       return;
     }
 
-    const tasksInput = await this.buildTasksInput(importModel, transaction);
     const phase = this.getInitialPhase();
 
     const importTasks = await Promise.all(
@@ -197,9 +206,7 @@ export default abstract class ImportsProcessor<
     importModel.state = ImportState.InProgress;
     await importModel.save({ transaction });
 
-    if (importTasks.length > 0) {
-      await afterCommit(transaction, () => this.scheduleTask(importTasks[0]));
-    }
+    await afterCommit(transaction, () => this.scheduleTask(importTasks[0]));
   }
 
   /**
@@ -358,7 +365,7 @@ export default abstract class ImportsProcessor<
 
     // Collections created by this import (destination mode creates none — a
     // pre-existing destination collection has no apiImportId, so it's skipped).
-    const collections = await Collection.findAll({
+    const collections = await Collection.unsafeFindAll({
       transaction,
       lock: transaction.LOCK.NO_KEY_UPDATE,
       where: {
@@ -376,7 +383,8 @@ export default abstract class ImportsProcessor<
 
     // Documents created by this import that live in a pre-existing destination
     // (the destination itself has no apiImportId, so it survives).
-    const created = await Document.unscoped().findAll({
+    const created = await Document.unsafeFindAll({
+      scope: null,
       attributes: ["id", "collectionId", "parentDocumentId"],
       transaction,
       where: {
@@ -416,7 +424,8 @@ export default abstract class ImportsProcessor<
     // A document added below imported content after the import completed must
     // survive deletion of the import. Move each such subtree to the nearest
     // parent that was not created by this import before deleting imported rows.
-    const children = await Document.unscoped().findAll({
+    const children = await Document.unsafeFindAll({
+      scope: null,
       transaction,
       lock: transaction.LOCK.NO_KEY_UPDATE,
       where: {
@@ -606,9 +615,10 @@ export default abstract class ImportsProcessor<
 
             const rootNode = rootNodesByExternalId[externalId];
 
+            // documentId is set for root pages too.
             const attachments = await Attachment.findAll({
               attributes: ["id", "size"],
-              where: { documentId: externalId }, // This will be set for root pages too
+              where: { documentId: externalId, teamId: importModel.teamId },
               transaction,
             });
 
@@ -690,7 +700,11 @@ export default abstract class ImportsProcessor<
               // Unset documentId for attachments in collection overview.
               await Attachment.update(
                 { documentId: null },
-                { where: { documentId: externalId }, silent: true, transaction }
+                {
+                  where: { documentId: externalId, teamId: importModel.teamId },
+                  silent: true,
+                  transaction,
+                }
               );
 
               continue;
@@ -779,20 +793,23 @@ export default abstract class ImportsProcessor<
             };
 
             try {
-              const [document, created] = await Document.findOrCreateWithCtx(
-                ctx,
-                {
-                  where: {
-                    id: internalId,
+              // Unscoped so the lookup also finds unpublished documents, which
+              // destination imports create before publishing them at the end.
+              const [document, created] =
+                await Document.unscoped().findOrCreateWithCtx(
+                  ctx,
+                  {
+                    where: {
+                      id: internalId,
+                    },
+                    defaults,
+                    silent: true,
                   },
-                  defaults,
-                  silent: true,
-                },
-                {
-                  name: "create",
-                  data: { title: output.title, source: "import" },
-                }
-              );
+                  {
+                    name: "create",
+                    data: { title: output.title, source: "import" },
+                  }
+                );
 
               if (destination && created && parentDocumentId) {
                 await Promise.all([
@@ -832,7 +849,11 @@ export default abstract class ImportsProcessor<
             // Update document id for attachments in document content.
             await Attachment.update(
               { documentId: internalId },
-              { where: { documentId: externalId }, silent: true, transaction }
+              {
+                where: { documentId: externalId, teamId: importModel.teamId },
+                silent: true,
+                transaction,
+              }
             );
           }
         }
@@ -992,7 +1013,8 @@ export default abstract class ImportsProcessor<
       const json = node.toJSON() as ProsemirrorData;
       const attrs = json.attrs ?? {};
 
-      attrs.size = attachmentsMap[attrs.id as string]?.size;
+      // Keep the size parsed from the source when no stored attachment matches.
+      attrs.size = attachmentsMap[attrs.id as string]?.size ?? attrs.size;
 
       json.attrs = attrs;
       return Node.fromJSON(schema, json);

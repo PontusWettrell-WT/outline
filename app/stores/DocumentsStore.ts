@@ -10,6 +10,7 @@ import {
 } from "mobx";
 import { computedFn, now } from "mobx-utils";
 import type { Accept } from "react-dropzone";
+import { PersonalCollectionId } from "@shared/constants";
 import type { DirectionFilter, SortFilter } from "@shared/types";
 import {
   AttachmentPreset,
@@ -21,7 +22,8 @@ import { subtractDate } from "@shared/utils/date";
 import { bytesToHumanReadable } from "@shared/utils/files";
 import naturalSort from "@shared/utils/naturalSort";
 import type RootStore from "~/stores/RootStore";
-import Store from "~/stores/base/Store";
+import type { PaginatedResponse } from "~/stores/base/Store";
+import Store, { PAGINATION_SYMBOL } from "~/stores/base/Store";
 import Document from "~/models/Document";
 import env from "~/env";
 import type {
@@ -32,11 +34,6 @@ import type {
 } from "~/types";
 import { client } from "~/utils/ApiClient";
 import { extname, toDropzoneAccept, uploadFile } from "~/utils/files";
-
-type FetchPageParams = PaginationParams & {
-  template?: boolean;
-  collectionId?: string;
-};
 
 export type SearchParams = {
   query?: string;
@@ -405,78 +402,39 @@ export default class DocumentsStore extends Store<Document> {
     });
   };
 
-  fetchNamedPage = async (
-    request = "list",
-    options: FetchPageParams | undefined
-  ): Promise<Document[]> =>
-    this.fetchPaginated(`/documents.${request}`, options);
+  fetchArchived = this.listFetch("/documents.archived");
 
-  @action
-  fetchArchived = async (options?: PaginationParams): Promise<Document[]> =>
-    this.fetchNamedPage("archived", options);
+  fetchDeleted = this.listFetch("/documents.deleted");
 
-  @action
-  fetchDeleted = async (
-    options?: PaginationParams & { filters?: Filter[] }
-  ): Promise<Document[]> => this.fetchNamedPage("deleted", options);
+  fetchRecentlyUpdated = this.listFetch("/documents.list");
 
-  @action
-  fetchRecentlyUpdated = async (
-    options?: PaginationParams
-  ): Promise<Document[]> => this.fetchNamedPage("list", options);
+  fetchAlphabetical = this.listFetch("/documents.list", {
+    sort: "title",
+    direction: "ASC",
+  });
 
-  @action
-  fetchAlphabetical = async (options?: PaginationParams): Promise<Document[]> =>
-    this.fetchNamedPage("list", {
-      sort: "title",
-      direction: "ASC",
-      ...options,
-    });
+  fetchLeastRecentlyUpdated = this.listFetch("/documents.list", {
+    sort: "updatedAt",
+    direction: "ASC",
+  });
 
-  @action
-  fetchLeastRecentlyUpdated = async (
-    options?: PaginationParams
-  ): Promise<Document[]> =>
-    this.fetchNamedPage("list", {
-      sort: "updatedAt",
-      direction: "ASC",
-      ...options,
-    });
+  fetchRecentlyPublished = this.listFetch("/documents.list", {
+    sort: "publishedAt",
+    direction: "DESC",
+  });
 
-  @action
-  fetchRecentlyPublished = async (
-    options?: PaginationParams
-  ): Promise<Document[]> =>
-    this.fetchNamedPage("list", {
-      sort: "publishedAt",
-      direction: "DESC",
-      ...options,
-    });
+  fetchRecentlyViewed = this.listFetch("/documents.viewed");
 
-  @action
-  fetchRecentlyViewed = async (
-    options?: PaginationParams
-  ): Promise<Document[]> => this.fetchNamedPage("viewed", options);
+  fetchPopular = this.listFetch("/documents.list", {
+    sort: "popularityScore",
+    direction: "DESC",
+  });
 
-  @action
-  fetchPopular = async (options?: PaginationParams): Promise<Document[]> =>
-    this.fetchNamedPage("list", {
-      sort: "popularityScore",
-      direction: "DESC",
-      ...options,
-    });
+  fetchStarred = this.listFetch("/documents.starred");
 
-  @action
-  fetchStarred = (options?: PaginationParams): Promise<Document[]> =>
-    this.fetchNamedPage("starred", options);
+  fetchDrafts = this.listFetch("/documents.drafts", { limit: 100 });
 
-  @action
-  fetchDrafts = (options: PaginationParams = {}): Promise<Document[]> =>
-    this.fetchNamedPage("drafts", { limit: 100, ...options });
-
-  @action
-  fetchOwned = (options?: PaginationParams): Promise<Document[]> =>
-    this.fetchNamedPage("list", options);
+  fetchOwned = this.listFetch("/documents.list");
 
   @action
   searchTitles = async (options?: SearchParams): Promise<SearchResult[]> => {
@@ -510,7 +468,9 @@ export default class DocumentsStore extends Store<Document> {
   };
 
   @action
-  search = async (options: SearchParams): Promise<SearchResult[]> => {
+  search = async (
+    options: SearchParams
+  ): Promise<PaginatedResponse<SearchResult>> => {
     const compactedOptions = omitBy(options, (o) => !o);
     const res = await client.post("/documents.search", {
       ...compactedOptions,
@@ -525,7 +485,7 @@ export default class DocumentsStore extends Store<Document> {
 
     // store a reference to the document model in the search cache instead
     // of the original result from the API.
-    const results: SearchResult[] = compact(
+    const results: PaginatedResponse<SearchResult> = compact(
       res.data.map((result: SearchResult) => {
         const document = this.data.get(result.document.id);
         if (!document) {
@@ -539,6 +499,7 @@ export default class DocumentsStore extends Store<Document> {
         };
       })
     );
+    results[PAGINATION_SYMBOL] = res.pagination;
     return results;
   };
 
@@ -583,8 +544,12 @@ export default class DocumentsStore extends Store<Document> {
         index,
       });
       invariant(res?.data, "Data not available");
-      res.data.documents.forEach(this.add);
+      const moved: Document[] = res.data.documents.map(this.add);
       this.addPolicies(res.policies);
+
+      if (collectionId === PersonalCollectionId) {
+        await this.fetchPersonalCollection(moved);
+      }
 
       // The websocket "documents.move" event is only broadcast to the
       // collection channel, so users with document-only access never receive
@@ -607,6 +572,9 @@ export default class DocumentsStore extends Store<Document> {
       title?: string;
       publish?: boolean;
       recursive?: boolean;
+      comments?: boolean;
+      collectionId?: string | null;
+      parentDocumentId?: string;
     }
   ): Promise<Document[]> => {
     const res = await client.post("/documents.duplicate", {
@@ -616,7 +584,13 @@ export default class DocumentsStore extends Store<Document> {
     invariant(res?.data, "Data should be available");
 
     this.addPolicies(res.policies);
-    return res.data.documents.map(this.add);
+    const duplicated: Document[] = res.data.documents.map(this.add);
+
+    if (options?.collectionId === PersonalCollectionId) {
+      await this.fetchPersonalCollection(duplicated);
+    }
+
+    return duplicated;
   };
 
   @action
@@ -888,4 +862,17 @@ export default class DocumentsStore extends Store<Document> {
     },
     computedFnOptions
   );
+
+  /**
+   * Loads the collection of documents that were placed in the personal
+   * collection by alias, as the request may have created it.
+   *
+   * @param documents The documents returned by the request.
+   */
+  private fetchPersonalCollection = async (documents: Document[]) => {
+    const collectionId = documents[0]?.collectionId;
+    if (collectionId) {
+      await this.rootStore.collections.fetch(collectionId);
+    }
+  };
 }

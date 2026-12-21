@@ -1,5 +1,5 @@
-import * as PopoverPrimitive from "@radix-ui/react-popover";
-import { Slot } from "@radix-ui/react-slot";
+import * as PopoverPrimitive from "radix-ui/popover";
+import { Slot } from "radix-ui/slot";
 import { set } from "date-fns";
 import * as React from "react";
 import { useTranslation } from "react-i18next";
@@ -98,6 +98,7 @@ export default function DateMentionPicker({
 
 const DatePopoverContent = styled.div`
   z-index: ${depths.modal};
+  padding: 12px;
   background: ${s("menuBackground")};
   box-shadow: ${s("menuShadow")};
   ${borderRadius(8)}

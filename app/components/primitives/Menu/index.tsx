@@ -1,5 +1,5 @@
-import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
-import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
+import * as ContextMenuPrimitive from "radix-ui/context-menu";
+import * as DropdownMenuPrimitive from "radix-ui/dropdown-menu";
 import * as Components from "../components/Menu";
 import type { LocationDescriptor } from "history";
 import * as React from "react";
@@ -78,11 +78,15 @@ type ContentProps = React.ComponentPropsWithoutRef<
 > &
   React.ComponentPropsWithoutRef<typeof ContextMenuPrimitive.Content> & {
     ref?: React.Ref<React.ComponentRef<typeof DropdownMenuPrimitive.Content>>;
+    /** The largest height of the menu, defaults to 85vh. */
+    maxHeight?: string;
+    /** Show the menu at once, without the opening animation. */
+    skipAnimation?: boolean;
   };
 
 function MenuContent(props: ContentProps) {
   const { variant } = useMenuContext();
-  const { ref, children, ...rest } = props;
+  const { ref, children, maxHeight, skipAnimation, ...rest } = props;
 
   const Portal =
     variant === "dropdown"
@@ -111,7 +115,12 @@ function MenuContent(props: ContentProps) {
   return (
     <Portal>
       <Content ref={ref} {...offsetProp} {...rest} collisionPadding={6} asChild>
-        <Components.MenuContent {...contentProps} hiddenScrollbars>
+        <Components.MenuContent
+          {...contentProps}
+          maxHeight={maxHeight}
+          $skipAnimation={skipAnimation}
+          hiddenScrollbars
+        >
           {children}
         </Components.MenuContent>
       </Content>

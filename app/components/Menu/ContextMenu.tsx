@@ -3,7 +3,8 @@ import { actionToMenuItem, resolve } from "~/actions";
 import useActionContext from "~/hooks/useActionContext";
 import useMobile from "~/hooks/useMobile";
 import type { ActionFactory, ActionVariant, ActionWithChildren } from "~/types";
-import { preventDefault } from "~/utils/events";
+import { preventDefault, stopPropagation } from "~/utils/events";
+import { MenuFilter, MenuFilterEmpty, useMenuFilter } from "./MenuFilter";
 import { toMenuItems } from "./transformer";
 import { observer } from "mobx-react";
 import { useComputed } from "~/hooks/useComputed";
@@ -17,6 +18,8 @@ type Props = {
   children: React.ReactNode;
   /** ARIA label for the menu */
   ariaLabel: string;
+  /** Content shown above the menu items, hidden while filtering */
+  header?: React.ReactNode;
   /** Callback when menu is opened */
   onOpen?: () => void;
   /** Callback when menu is closed */
@@ -24,13 +27,20 @@ type Props = {
 };
 
 export const ContextMenu = observer(
-  ({ action, children, ariaLabel, onOpen, onClose }: Props) => {
+  ({ action, children, ariaLabel, header, onOpen, onClose }: Props) => {
     const [open, setOpen] = React.useState(false);
     const isMobile = useMobile();
     const contentRef = React.useRef<React.ElementRef<typeof MenuContent>>(null);
     const actionContext = useActionContext({
       isMenu: true,
     });
+    const {
+      query,
+      setQuery,
+      handleKeyDownCapture,
+      handleEscapeKeyDown,
+      reset: resetFilter,
+    } = useMenuFilter();
 
     // Menu items are only built while the menu is open.
     const menuItems = useComputed(() => {
@@ -54,12 +64,13 @@ export const ContextMenu = observer(
       (open: boolean) => {
         setOpen(open);
         if (open) {
+          resetFilter();
           onOpen?.();
         } else {
           onClose?.();
         }
       },
-      [onOpen, onClose]
+      [onOpen, onClose, resetFilter]
     );
 
     const enablePointerEvents = React.useCallback(() => {
@@ -86,7 +97,7 @@ export const ContextMenu = observer(
       return <>{children}</>;
     }
 
-    const content = open ? toMenuItems(menuItems) : null;
+    const content = open ? toMenuItems(menuItems, query) : null;
 
     return (
       <MenuProvider variant="context">
@@ -97,8 +108,15 @@ export const ContextMenu = observer(
             onAnimationStart={disablePointerEvents}
             onAnimationEnd={enablePointerEvents}
             onCloseAutoFocus={preventDefault}
+            // The content is portaled, so pointer events inside it must not
+            // reach click-outside listeners of the element that opened it.
+            onPointerDown={stopPropagation}
+            onEscapeKeyDown={handleEscapeKeyDown}
+            onKeyDownCapture={handleKeyDownCapture}
           >
-            {content}
+            <MenuFilter query={query} onChange={setQuery} />
+            {query === undefined && header}
+            {content ?? (query ? <MenuFilterEmpty /> : null)}
           </MenuContent>
         </Menu>
       </MenuProvider>

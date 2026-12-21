@@ -45,22 +45,10 @@ export default class RevisionsStore extends Store<Revision> {
    * @param documentId - the id of the document to fetch the latest revision for.
    * @returns A promise that resolves to the latest revision for the given document.
    */
-  fetchLatest = async (documentId: string): Promise<Revision> => {
-    const id = RevisionHelper.latestId(documentId);
-    const inflight = this.requests.get(id);
-    if (inflight) {
-      return inflight;
-    }
-
-    const promise = this.requestLatest(documentId);
-    this.requests.set(id, promise);
-
-    try {
-      return await promise;
-    } finally {
-      this.requests.delete(id);
-    }
-  };
+  fetchLatest = (documentId: string): Promise<Revision> =>
+    this.fetchModel("/revisions.info", { documentId }, () =>
+      this.requestLatest(documentId)
+    );
 
   private async requestLatest(documentId: string): Promise<Revision> {
     const res = await client.post(`/revisions.info`, { documentId });
