@@ -25,6 +25,7 @@ import { documentEditPath } from "~/utils/routeHelpers";
 import { useDropToChangeCollection } from "../hooks/useDragAndDrop";
 import CollectionLinkChildren from "./CollectionLinkChildren";
 import Header from "./Header";
+import { MyDocumentsLink } from "./MyDocumentsLink";
 import Relative from "./Relative";
 import SidebarAction from "./SidebarAction";
 import SidebarContext, { type SidebarContextType } from "./SidebarContext";
@@ -168,6 +169,7 @@ export const PersonalDocs = observer(function PersonalDocs() {
             actions={headerActions}
             primaryAction={canCreate ? newDocAction : undefined}
           >
+            <MyDocumentsLink />
             <Relative>
               {collection ? (
                 <CollectionLinkChildren

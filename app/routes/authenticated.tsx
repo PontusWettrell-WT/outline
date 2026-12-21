@@ -19,6 +19,7 @@ import * as Scenes from "./scenes";
 import {
   archivePath,
   draftsPath,
+  myDocumentsPath,
   homePath,
   searchPath,
   settingsPath,
@@ -88,6 +89,11 @@ function AuthenticatedRoutes() {
                   component={Scenes.Drafts.Component}
                 />
               )}
+              <Route
+                exact
+                path={myDocumentsPath()}
+                component={Scenes.MyDocuments.Component}
+              />
               {can.createDocument && (
                 <Route
                   exact

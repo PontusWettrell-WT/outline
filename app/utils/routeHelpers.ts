@@ -42,6 +42,15 @@ export function draftsPath(): string {
 }
 
 /**
+ * Returns the path to the My documents screen.
+ *
+ * @returns the My documents path.
+ */
+export function myDocumentsPath(): string {
+  return "/my-documents";
+}
+
+/**
  * Returns the path to the archive screen.
  *
  * @returns the archive path.
