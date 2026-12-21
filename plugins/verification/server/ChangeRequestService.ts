@@ -614,8 +614,14 @@ export class ChangeRequestService {
     return { document, verification };
   }
 
-  /** Moves a request to Needs Rebase, because its document changed. */
-  private static async markNeedsRebase(
+  /**
+   * Moves a request to Needs Rebase, because its document changed.
+   *
+   * @param request the request, locked by the caller.
+   * @param document the document as stored.
+   * @param actor the actor information.
+   */
+  static async markNeedsRebase(
     request: ChangeRequest,
     document: Document,
     actor: VerificationActor,

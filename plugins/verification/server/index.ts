@@ -3,6 +3,7 @@ import config from "../plugin.json";
 import changeRequests from "./api/changeRequests";
 import verifications from "./api/verifications";
 import "./policies";
+import { ChangeRequestProcessor } from "./processors/ChangeRequestProcessor";
 import { VerificationProcessor } from "./processors/VerificationProcessor";
 
 PluginManager.add([
@@ -19,5 +20,9 @@ PluginManager.add([
   {
     type: Hook.Processor,
     value: VerificationProcessor,
+  },
+  {
+    type: Hook.Processor,
+    value: ChangeRequestProcessor,
   },
 ]);
