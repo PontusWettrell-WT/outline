@@ -42,6 +42,11 @@ export interface ChangeRequestItem {
     | { type: "service"; name: string };
   title: string;
   content: ProsemirrorData;
+  /**
+   * The hash of the proposed title and content. Accepting requires it, so a
+   * proposal that changed after it was reviewed is never applied.
+   */
+  proposalHash: string;
   baseTitle: string;
   baseContent: ProsemirrorData;
   previousProposal: ChangeRequestPreviousProposal | null;

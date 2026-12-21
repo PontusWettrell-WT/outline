@@ -5,6 +5,7 @@ import type {
   ChangeRequestListItem,
 } from "../../shared/changeRequests";
 import { ChangeRequestService } from "../ChangeRequestService";
+import { VerificationRules } from "../VerificationRules";
 import { findUserRef } from "./verification";
 
 /**
@@ -60,6 +61,7 @@ export async function presentChangeRequest(
         ? { type: "user", id: authorUser.id, name: authorUser.name }
         : { type: "service", name: request.authorServiceName ?? "" },
     title: request.title,
+    proposalHash: VerificationRules.hashOf(request.title, request.content),
     baseTitle: request.baseTitle,
     submittedAt: request.submittedAt?.toISOString() ?? null,
     statusChangedAt: request.statusChangedAt?.toISOString() ?? null,

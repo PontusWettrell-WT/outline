@@ -300,11 +300,15 @@ export class ChangeRequestService {
    * Verified, stamped by the acceptor. Nothing is applied when the document
    * changed since the proposal was based on it: the request then needs a
    * rebase, and that change is kept, so the caller must not roll back.
+   * Nothing at all changes when the proposal is not the one the owner
+   * reviewed.
    *
    * @param ctx the API context, with the transaction that holds the locks.
    * @param request the request.
    * @param user the person accepting, an owner who is not the author.
-   * @returns "accepted", or "conflict" when the document changed.
+   * @param proposalHash the hash of the proposal as the owner reviewed it.
+   * @returns "accepted", "stale_proposal" when the proposal changed since it
+   * was reviewed, or "conflict" when the document changed.
    * @throws ValidationError if the document is not eligible or the request is
    * not Open.
    * @throws AuthorizationError if the user may not accept the request.
@@ -313,7 +317,8 @@ export class ChangeRequestService {
     ctx: Context,
     request: ChangeRequest,
     user: User,
-  ): Promise<"accepted" | "conflict"> {
+    proposalHash: string,
+  ): Promise<"accepted" | "stale_proposal" | "conflict"> {
     const actor = VerificationService.actorFromContext(ctx);
     const { transaction } = actor;
     const { document, verification } = await this.lockForReview(
@@ -322,6 +327,14 @@ export class ChangeRequestService {
       actor,
       [ChangeRequestStatus.Open],
     );
+
+    // The request was read again under the lock, so this is what would be
+    // applied: it must be exactly what the owner reviewed.
+    if (
+      VerificationRules.hashOf(request.title, request.content) !== proposalHash
+    ) {
+      return "stale_proposal";
+    }
 
     if (VerificationRules.contentHash(document) !== request.baseHash) {
       await this.markNeedsRebase(request, document, actor);

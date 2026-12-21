@@ -134,6 +134,9 @@ export const ChangeRequestsAcceptSchema = BaseSchema.extend({
   body: z.object({
     /** The request to accept. */
     id: z.uuid(),
+
+    /** The `proposalHash` of the request as the owner reviewed it. */
+    proposalHash: z.string().min(1),
   }),
 });
 

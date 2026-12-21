@@ -7,8 +7,14 @@ import type { ProsemirrorData } from "@shared/types";
 import { withTrailingNode } from "@shared/editor/lib/trailingNode";
 import documentCollaborativeUpdater from "@server/commands/documentCollaborativeUpdater";
 import { schema } from "@server/editor";
-import { Document, DocumentVerification, Event, Revision } from "@server/models";
-import type { ChangeRequest, User } from "@server/models";
+import {
+  ChangeRequest,
+  Document,
+  DocumentVerification,
+  Event,
+  Revision,
+} from "@server/models";
+import type { User } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import {
   buildApiKey,
@@ -174,8 +180,16 @@ function asDocumentEvent(event: Event): DocumentEvent {
   };
 }
 
-function accept(user: User, id: string) {
-  return server.post("/api/changeRequests.accept", user, { body: { id } });
+/** The proposal hash of a request as stored, what an owner would review. */
+async function proposalHashOf(id: string) {
+  const request = await ChangeRequest.findByPk(id, { rejectOnEmpty: true });
+  return VerificationRules.hashOf(request.title, request.content);
+}
+
+async function accept(user: User, id: string, proposalHash?: string) {
+  return server.post("/api/changeRequests.accept", user, {
+    body: { id, proposalHash: proposalHash ?? (await proposalHashOf(id)) },
+  });
 }
 
 describe("#changeRequests.accept", () => {
@@ -541,13 +555,96 @@ describe("#changeRequests.accept", () => {
     }
   });
 
+  it("accept returns 409 when the proposal changed after review", async () => {
+    const { owner, author, document, request } = await setup();
+    const info = await server.post("/api/changeRequests.info", owner, {
+      body: { id: request.id },
+    });
+    const reviewed = (await info.json()).data.proposalHash;
+    expect(reviewed).toEqual(await proposalHashOf(request.id));
+
+    // The author updates the proposal while the review page is open.
+    await request.update({ status: ChangeRequestStatus.NeedsRebase });
+    for (const [route, body] of [
+      ["rebase", { id: request.id }],
+      [
+        "update",
+        {
+          id: request.id,
+          title: "Another title",
+          content: {
+            type: "doc",
+            content: [
+              {
+                type: "paragraph",
+                content: [{ type: "text", text: "Text never reviewed" }],
+              },
+            ],
+          },
+        },
+      ],
+      ["submit", { id: request.id }],
+    ] as const) {
+      const res = await server.post(`/api/changeRequests.${route}`, author, {
+        body,
+      });
+      expect(res.status).toEqual(200);
+    }
+    const eventsBefore = await Event.count({
+      where: { documentId: document.id },
+    });
+
+    const res = await accept(owner, request.id, reviewed);
+    const body = await res.json();
+
+    expect(res.status).toEqual(409);
+    expect(body).toEqual({
+      ok: false,
+      error: "change_request_conflict",
+      status: 409,
+      message: "The proposal changed since you opened it",
+    });
+    const reloaded = await reload(document);
+    expect(reloaded.title).toEqual(document.title);
+    expect(reloaded.content).toEqual(document.content);
+    await request.reload();
+    expect(request.status).toEqual(ChangeRequestStatus.Open);
+    expect(request.acceptedById).toBeNull();
+    expect(await Event.count({ where: { documentId: document.id } })).toEqual(
+      eventsBefore,
+    );
+
+    // Once the owner has seen the new proposal, it can be accepted.
+    const fresh = await server.post("/api/changeRequests.info", owner, {
+      body: { id: request.id },
+    });
+    const accepted = await accept(
+      owner,
+      request.id,
+      (await fresh.json()).data.proposalHash,
+    );
+    expect(accepted.status).toEqual(200);
+    expect((await reload(document)).title).toEqual("Another title");
+  });
+
+  it("accept without a proposalHash returns 400", async () => {
+    const { owner, document, request } = await setup();
+
+    const res = await server.post("/api/changeRequests.accept", owner, {
+      body: { id: request.id },
+    });
+
+    expect(res.status).toEqual(400);
+    expect((await reload(document)).title).toEqual(document.title);
+  });
+
   it("accept with an API key returns 403", async () => {
     const { owner, document, request } = await setup();
     const apiKey = await buildApiKey({ userId: owner.id });
 
     const res = await server.post("/api/changeRequests.accept", {
       headers: { authorization: `Bearer ${apiKey.value}` },
-      body: { id: request.id },
+      body: { id: request.id, proposalHash: await proposalHashOf(request.id) },
     });
 
     expect(res.status).toEqual(403);

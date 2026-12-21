@@ -271,7 +271,7 @@ router.post(
   validate(T.ChangeRequestsAcceptSchema),
   transaction(),
   async (ctx: Context<T.ChangeRequestsAcceptReq>) => {
-    const { id } = ctx.input.body;
+    const { id, proposalHash } = ctx.input.body;
     const { user } = ctx.auth;
 
     const { request, document } = await ChangeRequestService.loadVisible(
@@ -279,10 +279,25 @@ router.post(
       user,
       { transaction: ctx.transaction, allowIneligible: true },
     );
-    const result = await ChangeRequestService.accept(ctx, request, user);
+    const result = await ChangeRequestService.accept(
+      ctx,
+      request,
+      user,
+      proposalHash,
+    );
 
-    // A conflict is answered without throwing, so that the transaction
+    // Conflicts are answered without throwing, so that the transaction
     // commits the request's move to Needs Rebase.
+    if (result === "stale_proposal") {
+      ctx.status = 409;
+      ctx.body = {
+        ok: false,
+        error: "change_request_conflict",
+        status: 409,
+        message: "The proposal changed since you opened it",
+      };
+      return;
+    }
     if (result === "conflict") {
       ctx.status = 409;
       ctx.body = {
