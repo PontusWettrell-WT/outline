@@ -1,3 +1,4 @@
+import { addDays, subMonths } from "date-fns";
 import { CollectionPermission } from "@shared/types";
 import {
   Document,
@@ -20,7 +21,11 @@ import {
   buildViewer,
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
-import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
+import {
+  OutdatedReasonKind,
+  VerificationStatus,
+  type MyDocumentItem,
+} from "../../shared/types";
 import { VerificationRules } from "../VerificationRules";
 
 const server = getTestServer();
@@ -848,5 +853,279 @@ describe("writes on an ineligible document", () => {
     expect(
       await DocumentVerification.count({ where: { documentId: document.id } })
     ).toEqual(0);
+  });
+});
+
+describe("#verifications.mine", () => {
+  /** Builds a published document in the collection with a verification. */
+  async function buildOwned(
+    team: { id: string },
+    collection: { id: string },
+    creatorId: string,
+    verification: Partial<DocumentVerification>,
+    document: Partial<Document> = {}
+  ) {
+    const doc = await buildDocument({
+      teamId: team.id,
+      userId: creatorId,
+      collectionId: collection.id,
+      ...document,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: doc.id,
+      ...verification,
+    });
+    return doc;
+  }
+
+  it("lists documents owned directly, through a group and as backup", async () => {
+    const { team, creator, collection } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const ownerGroup = await buildGroup({ teamId: team.id, name: "Owners" });
+    const backupGroup = await buildGroup({ teamId: team.id, name: "Backups" });
+    await buildGroupUser({
+      teamId: team.id,
+      groupId: ownerGroup.id,
+      userId: user.id,
+    });
+    await buildGroupUser({
+      teamId: team.id,
+      groupId: backupGroup.id,
+      userId: user.id,
+    });
+    const direct = await buildOwned(
+      team,
+      collection,
+      creator.id,
+      { ownerUserId: user.id },
+      { title: "A direct" }
+    );
+    const viaGroup = await buildOwned(
+      team,
+      collection,
+      creator.id,
+      { ownerGroupId: ownerGroup.id },
+      { title: "B group" }
+    );
+    const viaBackup = await buildOwned(
+      team,
+      collection,
+      creator.id,
+      { ownerUserId: creator.id, backupGroupId: backupGroup.id },
+      { title: "C backup" }
+    );
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.documents).toHaveLength(3);
+    expect(
+      body.data.documents.map((d: MyDocumentItem) => [
+        d.documentId,
+        d.ownership,
+      ])
+    ).toEqual([
+      [direct.id, { kind: "user" }],
+      [viaGroup.id, { kind: "group", name: "Owners" }],
+      [viaBackup.id, { kind: "backup", name: "Backups" }],
+    ]);
+    expect(body.data.documents[0].collectionName).toEqual(collection.name);
+  });
+
+  it("lists a document once with the strongest ownership", async () => {
+    const { team, creator, collection } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const group = await buildGroup({ teamId: team.id });
+    await buildGroupUser({
+      teamId: team.id,
+      groupId: group.id,
+      userId: user.id,
+    });
+    await buildOwned(team, collection, creator.id, {
+      ownerUserId: user.id,
+      backupGroupId: group.id,
+    });
+    const ownerGroup = await buildGroup({ teamId: team.id, name: "Both" });
+    await buildGroupUser({
+      teamId: team.id,
+      groupId: ownerGroup.id,
+      userId: user.id,
+    });
+    await buildOwned(team, collection, creator.id, {
+      ownerGroupId: ownerGroup.id,
+      backupGroupId: group.id,
+    });
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.documents).toHaveLength(2);
+    expect(body.data.documents.map((d: MyDocumentItem) => d.ownership)).toEqual(
+      expect.arrayContaining([
+        { kind: "user" },
+        { kind: "group", name: "Both" },
+      ])
+    );
+  });
+
+  it("excludes documents in collections the user can no longer read", async () => {
+    const { team, creator } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const collection = await buildCollection({
+      teamId: team.id,
+      userId: creator.id,
+      permission: CollectionPermission.ReadWrite,
+    });
+    await buildOwned(team, collection, creator.id, { ownerUserId: user.id });
+
+    await collection.update({ permission: null });
+    await UserMembership.destroy({
+      where: { collectionId: collection.id, userId: user.id },
+    });
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.documents).toEqual([]);
+    expect(body.data.attention).toEqual([]);
+  });
+
+  it("excludes the group's documents after the user leaves the group", async () => {
+    const { team, creator, collection } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const group = await buildGroup({ teamId: team.id });
+    const membership = await buildGroupUser({
+      teamId: team.id,
+      groupId: group.id,
+      userId: user.id,
+    });
+    await buildOwned(team, collection, creator.id, {
+      ownerGroupId: group.id,
+    });
+
+    await membership.destroy();
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.documents).toEqual([]);
+  });
+
+  it("excludes drafts, templates, archived and personal-collection documents", async () => {
+    const { team, creator, collection } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const owned = { ownerUserId: user.id };
+    const listed = await buildOwned(team, collection, creator.id, owned);
+    await buildOwned(team, collection, creator.id, owned, {
+      publishedAt: null,
+    });
+    await buildOwned(team, collection, creator.id, owned, { template: true });
+    await buildOwned(team, collection, creator.id, owned, {
+      archivedAt: new Date(),
+    });
+    const personal = await buildCollection({
+      teamId: team.id,
+      userId: user.id,
+      ownerId: user.id,
+      permission: null,
+    });
+    await buildOwned(team, personal, user.id, owned);
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(
+      body.data.documents.map((d: MyDocumentItem) => d.documentId)
+    ).toEqual([listed.id]);
+  });
+
+  it("returns attention rows sorted", async () => {
+    const { team, creator, collection } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const now = new Date();
+    const owned = { ownerUserId: user.id };
+    const unverified = await buildOwned(
+      team,
+      collection,
+      creator.id,
+      { ...owned, status: VerificationStatus.Unverified },
+      { title: "Unverified" }
+    );
+    const expiring = await buildOwned(
+      team,
+      collection,
+      creator.id,
+      {
+        ...owned,
+        status: VerificationStatus.Verified,
+        periodMonths: 1,
+        verifiedAt: addDays(subMonths(now, 1), 5),
+      },
+      { title: "Expiring" }
+    );
+    await buildOwned(
+      team,
+      collection,
+      creator.id,
+      {
+        ...owned,
+        status: VerificationStatus.Verified,
+        periodMonths: 12,
+        verifiedAt: now,
+      },
+      { title: "Fresh" }
+    );
+    const outdated = await buildOwned(
+      team,
+      collection,
+      creator.id,
+      {
+        ...owned,
+        status: VerificationStatus.Outdated,
+        outdatedAt: now,
+        outdatedReasonKind: OutdatedReasonKind.Flag,
+      },
+      { title: "Outdated" }
+    );
+
+    const res = await server.post("/api/verifications.mine", user, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(
+      body.data.attention.map((d: MyDocumentItem) => d.documentId)
+    ).toEqual([outdated.id, expiring.id, unverified.id]);
+    expect(body.data.attention.map((d: MyDocumentItem) => d.attention)).toEqual(
+      ["outdated", "expiring", "unverified"]
+    );
+    expect(body.data.documents.map((d: MyDocumentItem) => d.title)).toEqual([
+      "Expiring",
+      "Fresh",
+      "Outdated",
+      "Unverified",
+    ]);
+  });
+
+  it("returns 401 without authentication", async () => {
+    const res = await server.post("/api/verifications.mine", { body: {} });
+
+    expect(res.status).toEqual(401);
   });
 });

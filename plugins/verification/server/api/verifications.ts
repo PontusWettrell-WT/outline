@@ -1,14 +1,25 @@
 import Router from "@koa/router";
+import { Op } from "sequelize";
+import type { WhereOptions } from "sequelize";
 import { AuthorizationError, ValidationError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
-import { Collection, Document, DocumentVerification } from "@server/models";
+import {
+  Collection,
+  Document,
+  DocumentVerification,
+  Group,
+} from "@server/models";
 import { authorize } from "@server/policies";
 import { AuthenticationType } from "@server/types";
 import type { Context } from "@server/types";
 import { RateLimiterStrategy } from "@server/utils/RateLimiter";
+import { sortAttention } from "../../shared/attention";
+import type { MyDocumentsResponse } from "../../shared/types";
+import { presentMyDocument } from "../presenters/myDocument";
+import { eligibleDocumentInclude } from "../queries";
 import { presentVerification } from "../presenters/verification";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
@@ -39,6 +50,58 @@ router.post(
     ctx.body = {
       data: await presentVerification(verification, document, user),
     };
+  }
+);
+
+router.post(
+  "verifications.mine",
+  auth(),
+  validate(T.VerificationsMineSchema),
+  async (ctx: Context<T.VerificationsMineReq>) => {
+    const { user } = ctx.auth;
+    const now = new Date();
+
+    const [groupIds, collectionIds] = await Promise.all([
+      user.groupIds(),
+      // oxlint-disable-next-line access/no-direct-collection-ids -- restricts the include of the eligible document, which cannot use accessibleWhere
+      user.collectionIds(),
+    ]);
+    const ownedBy: WhereOptions<DocumentVerification>[] = [
+      { ownerUserId: user.id },
+    ];
+    if (groupIds.length) {
+      ownedBy.push(
+        { ownerGroupId: { [Op.in]: groupIds } },
+        { backupGroupId: { [Op.in]: groupIds } }
+      );
+    }
+
+    const [verifications, groups] = await Promise.all([
+      DocumentVerification.findAll({
+        where: { teamId: user.teamId, [Op.or]: ownedBy },
+        include: [eligibleDocumentInclude(collectionIds)],
+      }),
+      groupIds.length
+        ? Group.findAll({ where: { id: groupIds, teamId: user.teamId } })
+        : [],
+    ]);
+    const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+
+    const documents = (
+      await Promise.all(
+        verifications.map((verification) =>
+          presentMyDocument(verification, user, groupNames, now)
+        )
+      )
+    ).sort((a, b) =>
+      a.title.localeCompare(b.title, undefined, { sensitivity: "base" })
+    );
+
+    const data: MyDocumentsResponse = {
+      attention: sortAttention(documents),
+      documents,
+    };
+    ctx.body = { data };
   }
 );
 

@@ -7,12 +7,7 @@ import { AuthorizationError, NotFoundError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
-import {
-  Collection,
-  Document,
-  DocumentVerification,
-  User,
-} from "@server/models";
+import { Document, DocumentVerification, User } from "@server/models";
 import pagination, {
   paginateQuery,
 } from "@server/routes/api/middlewares/pagination";
@@ -22,6 +17,7 @@ import {
   DefaultVerificationPeriodMonths,
   VerificationStatus,
 } from "../../shared/types";
+import { eligibleDocumentInclude } from "../queries";
 import { presentServiceItem } from "../presenters/serviceItem";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
@@ -242,27 +238,7 @@ interface ServiceQuery {
 async function respondWithItems(ctx: Context, query: ServiceQuery) {
   const options = {
     where: { ...query.where, teamId: query.teamId },
-    include: [
-      {
-        model: Document.unscoped(),
-        as: "document",
-        required: true,
-        where: {
-          publishedAt: { [Op.ne]: null },
-          template: false,
-          archivedAt: null,
-          collectionId: { [Op.ne]: null },
-        },
-        include: [
-          {
-            model: Collection.unscoped(),
-            as: "collection",
-            required: true,
-            where: { ownerId: null, archivedAt: null },
-          },
-        ],
-      },
-    ],
+    include: [eligibleDocumentInclude()],
   };
 
   const { results, pagination: page } = await paginateQuery(

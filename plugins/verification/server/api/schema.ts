@@ -173,3 +173,9 @@ export const VerificationsMarkOutdatedSchema = BaseSchema.extend({
 export type VerificationsMarkOutdatedReq = z.infer<
   typeof VerificationsMarkOutdatedSchema
 >;
+
+export const VerificationsMineSchema = BaseSchema.extend({
+  body: z.object({}),
+});
+
+export type VerificationsMineReq = z.infer<typeof VerificationsMineSchema>;
