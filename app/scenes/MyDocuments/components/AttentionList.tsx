@@ -109,7 +109,7 @@ const AttentionRow = React.memo(function AttentionRow({
   const { t } = useTranslation();
   const handleVerify = React.useCallback(
     () => onVerify(item.documentId),
-    [onVerify, item.documentId],
+    [onVerify, item.documentId]
   );
 
   return (

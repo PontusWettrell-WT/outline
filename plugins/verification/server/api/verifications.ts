@@ -505,8 +505,7 @@ async function findMyChangeRequests(
     documentTitle: document.title,
     collectionName: document.collection?.name ?? "",
     summary: request.summary ?? null,
-    authorName:
-      request.authorUser?.name ?? request.authorServiceName ?? "",
+    authorName: request.authorUser?.name ?? request.authorServiceName ?? "",
     kind,
     at: (at ?? request.createdAt).toISOString(),
   });

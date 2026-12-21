@@ -23,12 +23,12 @@ vi.mock("~/components/Editor", () => ({
   default: (props: Record<string, unknown>) => {
     editorProps.current = props;
     return (
-    <div
-      data-testid="editor"
-      data-default={JSON.stringify(props.defaultValue)}
-      data-has-id={String(props.id !== undefined)}
-      data-has-upload={String(props.uploadFile !== undefined)}
-    />
+      <div
+        data-testid="editor"
+        data-default={JSON.stringify(props.defaultValue)}
+        data-has-id={String(props.id !== undefined)}
+        data-has-upload={String(props.uploadFile !== undefined)}
+      />
     );
   },
 }));
@@ -214,9 +214,9 @@ describe("DraftEditor", () => {
         "The document changed while you were writing"
       );
       expect(container.textContent).toContain("Your earlier proposal");
-      expect(
-        (container.querySelector("input") as HTMLInputElement).value
-      ).toBe("Fresh");
+      expect((container.querySelector("input") as HTMLInputElement).value).toBe(
+        "Fresh"
+      );
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);

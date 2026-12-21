@@ -20,7 +20,7 @@ export function MyDocumentsLink() {
   const count =
     (data?.attention.length ?? 0) +
     (data?.changeRequests.filter(
-      (r) => r.kind === ChangeRequestAttentionKind.Review,
+      (r) => r.kind === ChangeRequestAttentionKind.Review
     ).length ?? 0);
   const badge = count > 25 ? "25+" : String(count);
 

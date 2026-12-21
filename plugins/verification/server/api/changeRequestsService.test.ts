@@ -28,7 +28,7 @@ async function servicePost(
   path: string,
   user: User,
   body: Record<string, unknown> = {},
-  scope: string[] = ServiceScopes,
+  scope: string[] = ServiceScopes
 ) {
   const apiKey = await buildApiKey({ userId: user.id, scope });
   return server.post(path, {
@@ -66,7 +66,7 @@ describe("changeRequests.serviceDocument", () => {
       admin,
       {
         documentId: document.id,
-      },
+      }
     );
     const body = await res.json();
 
@@ -74,7 +74,7 @@ describe("changeRequests.serviceDocument", () => {
     expect(body.data.documentId).toEqual(document.id);
     expect(body.data.title).toEqual("Handbook");
     expect(body.data.text).toEqual(
-      await DocumentHelper.toMarkdown(document, { includeTitle: false }),
+      await DocumentHelper.toMarkdown(document, { includeTitle: false })
     );
     expect(body.data.hash).toEqual(hash);
   });
@@ -129,7 +129,7 @@ describe("changeRequests.serviceCreate", () => {
 
     expect(res.status).toEqual(409);
     expect(
-      await ChangeRequest.count({ where: { documentId: document.id } }),
+      await ChangeRequest.count({ where: { documentId: document.id } })
     ).toEqual(0);
   });
 
@@ -147,7 +147,7 @@ describe("changeRequests.serviceCreate", () => {
 
     expect(res.status).toEqual(400);
     expect(
-      await ChangeRequest.count({ where: { documentId: document.id } }),
+      await ChangeRequest.count({ where: { documentId: document.id } })
     ).toEqual(0);
   });
 
@@ -165,7 +165,7 @@ describe("changeRequests.serviceCreate", () => {
         summary: "Fix",
         baseHash: hash,
       },
-      ["/api/verifications.serviceExpired"],
+      ["/api/verifications.serviceExpired"]
     );
 
     expect(res.status).toEqual(403);
@@ -279,7 +279,7 @@ describe("changeRequests.serviceWithdraw", () => {
       admin,
       {
         id: request.id,
-      },
+      }
     );
     const body = await res.json();
 
@@ -288,7 +288,7 @@ describe("changeRequests.serviceWithdraw", () => {
     expect(
       await Event.count({
         where: { name: "changeRequests.withdraw", modelId: request.id },
-      }),
+      })
     ).toEqual(1);
   });
 
@@ -308,7 +308,7 @@ describe("changeRequests.serviceWithdraw", () => {
       admin,
       {
         id: request.id,
-      },
+      }
     );
 
     expect(res.status).toEqual(400);
@@ -317,7 +317,7 @@ describe("changeRequests.serviceWithdraw", () => {
     expect(
       await Event.count({
         where: { name: "changeRequests.withdraw", modelId: request.id },
-      }),
+      })
     ).toEqual(0);
   });
 
@@ -336,7 +336,7 @@ describe("changeRequests.serviceWithdraw", () => {
       admin,
       {
         id: request.id,
-      },
+      }
     );
 
     expect(res.status).toEqual(403);

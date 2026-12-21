@@ -4,7 +4,7 @@ import { openChangeRequestsLabel } from "./openChangeRequestsLabel";
 // Interpolates the key without any pluralisation, as Outline's i18n does.
 const t = ((key: string, options?: Record<string, unknown>) =>
   key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) =>
-    String(options?.[name] ?? ""),
+    String(options?.[name] ?? "")
   )) as unknown as TFunction;
 
 describe("openChangeRequestsLabel", () => {

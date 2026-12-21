@@ -50,7 +50,7 @@ function MyDocuments() {
         setVerifyingId(undefined);
       }
     },
-    [refresh, t],
+    [refresh, t]
   );
 
   const handleShowMine = React.useCallback(() => setTab("mine"), []);

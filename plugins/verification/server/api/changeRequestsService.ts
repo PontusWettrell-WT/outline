@@ -40,7 +40,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
     async (ctx: Context<T.ChangeRequestsServiceDocumentReq>) => {
       const document = await findEligibleDocument(
         ctx,
-        ctx.input.body.documentId,
+        ctx.input.body.documentId
       );
 
       ctx.body = {
@@ -53,7 +53,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
           hash: VerificationRules.contentHash(document),
         },
       };
-    },
+    }
   );
 
   router.post(
@@ -72,7 +72,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
         serviceName,
         user,
         proposal,
-        VerificationService.actorFromContext(ctx),
+        VerificationService.actorFromContext(ctx)
       );
 
       ctx.body = {
@@ -80,7 +80,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
           full: true,
         }),
       };
-    },
+    }
   );
 
   router.post(
@@ -98,7 +98,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
         request,
         user,
         proposal,
-        VerificationService.actorFromContext(ctx),
+        VerificationService.actorFromContext(ctx)
       );
 
       const document = await findEligibleDocument(ctx, request.documentId);
@@ -107,7 +107,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
           full: true,
         }),
       };
-    },
+    }
   );
 
   router.post(
@@ -123,7 +123,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
       await ChangeRequestService.withdrawFromService(
         request,
         user,
-        VerificationService.actorFromContext(ctx),
+        VerificationService.actorFromContext(ctx)
       );
 
       const document = await Document.findByPk(request.documentId, {
@@ -136,7 +136,7 @@ export function registerChangeRequestServiceRoutes(router: Router) {
           full: true,
         }),
       };
-    },
+    }
   );
 }
 
@@ -180,7 +180,7 @@ async function changeRequestServiceKeyOnly(ctx: Context, next: Next) {
 
   if (!scoped) {
     throw AuthorizationError(
-      "An API key scoped to the change request service routes is required",
+      "An API key scoped to the change request service routes is required"
     );
   }
 

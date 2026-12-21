@@ -40,14 +40,14 @@ function attentionItem(id: string) {
 
 function changeRequest(
   id: string,
-  kind: ChangeRequestAttentionKind,
+  kind: ChangeRequestAttentionKind
 ): MyChangeRequestItem {
   return { changeRequestId: id, kind } as MyChangeRequestItem;
 }
 
 async function renderLink(
   attention: MyDocumentItem[],
-  changeRequests: MyChangeRequestItem[],
+  changeRequests: MyChangeRequestItem[]
 ) {
   useMyDocumentsMock.mockReturnValue({
     data: { attention, documents: [], changeRequests },
@@ -63,7 +63,7 @@ async function renderLink(
         <ThemeProvider theme={buildLightTheme({})}>
           <MyDocumentsLink />
         </ThemeProvider>
-      </MemoryRouter>,
+      </MemoryRouter>
     );
   });
   return {
@@ -82,7 +82,7 @@ describe("MyDocumentsLink", () => {
       [
         changeRequest("r1", ChangeRequestAttentionKind.Review),
         changeRequest("r2", ChangeRequestAttentionKind.NeedsUpdate),
-      ],
+      ]
     );
 
     expect(container.textContent).toBe("My documents3");
@@ -93,8 +93,8 @@ describe("MyDocumentsLink", () => {
     const { container, unmount } = await renderLink(
       [],
       Array.from({ length: 30 }, (_, i) =>
-        changeRequest(`r${i}`, ChangeRequestAttentionKind.Review),
-      ),
+        changeRequest(`r${i}`, ChangeRequestAttentionKind.Review)
+      )
     );
 
     expect(container.textContent).toBe("My documents25+");

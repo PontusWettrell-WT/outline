@@ -9,7 +9,7 @@ import type { ChangeRequestCommentItem } from "../../shared/changeRequests";
  * @returns the comment item, with the commenter's id and name.
  */
 export async function presentChangeRequestComment(
-  comment: ChangeRequestComment,
+  comment: ChangeRequestComment
 ): Promise<ChangeRequestCommentItem> {
   const user =
     comment.user ?? (await User.findByPk(comment.userId, { paranoid: false }));

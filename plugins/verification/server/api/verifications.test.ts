@@ -97,7 +97,10 @@ describe("#verifications.info", () => {
     ]) {
       await buildChangeRequest({ ...base, status });
     }
-    await buildChangeRequest({ teamId: team.id, status: ChangeRequestStatus.Open });
+    await buildChangeRequest({
+      teamId: team.id,
+      status: ChangeRequestStatus.Open,
+    });
 
     const res = await server.post("/api/verifications.info", viewer, {
       body: { documentId: document.id },
@@ -1395,7 +1398,7 @@ describe("#verifications.mine", () => {
         kind: ChangeRequestAttentionKind.NeedsUpdate,
         at: "2026-03-01T10:00:00.000Z",
       });
-      });
+    });
 
     it("leaves out requests on documents that became ineligible", async () => {
       const { team, creator, collection } = await setup();

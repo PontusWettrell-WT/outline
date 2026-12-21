@@ -74,16 +74,17 @@ describe("ChangeRequestProcessor", () => {
     });
     const marked = JSON.parse(JSON.stringify(stored.content));
     const first = marked.content[0];
-    first.content = (first.content ?? []).map((node: { type: string; marks?: object[] }) =>
-      node.type === "text"
-        ? {
-            ...node,
-            marks: [
-              ...(node.marks ?? []),
-              { type: "comment", attrs: { id: "c1", userId: user.id } },
-            ],
-          }
-        : node
+    first.content = (first.content ?? []).map(
+      (node: { type: string; marks?: object[] }) =>
+        node.type === "text"
+          ? {
+              ...node,
+              marks: [
+                ...(node.marks ?? []),
+                { type: "comment", attrs: { id: "c1", userId: user.id } },
+              ],
+            }
+          : node
     );
     await document.update({ content: marked, icon: "🙂" });
 
@@ -91,9 +92,7 @@ describe("ChangeRequestProcessor", () => {
       documentEvent("documents.update", document, user.id)
     );
 
-    expect((await reload(request.id)).status).toEqual(
-      ChangeRequestStatus.Open
-    );
+    expect((await reload(request.id)).status).toEqual(ChangeRequestStatus.Open);
   });
 
   it("leaves Drafts and accepted requests alone", async () => {

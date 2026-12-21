@@ -46,7 +46,7 @@ router.post(
     const request = await ChangeRequestService.createDraft(
       document,
       user,
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = {
@@ -54,7 +54,7 @@ router.post(
         full: true,
       }),
     };
-  },
+  }
 );
 
 router.post(
@@ -74,7 +74,7 @@ router.post(
         verification,
       }),
     };
-  },
+  }
 );
 
 router.post(
@@ -119,7 +119,7 @@ router.post(
         order: [
           [
             Sequelize.literal(
-              `CASE WHEN "change_request"."status" IN ('open', 'needs_rebase') THEN 0 ELSE 1 END`,
+              `CASE WHEN "change_request"."status" IN ('open', 'needs_rebase') THEN 0 ELSE 1 END`
             ),
             "ASC",
           ],
@@ -140,11 +140,11 @@ router.post(
           presentChangeRequest(request, document, user, {
             full: false,
             verification,
-          }),
-        ),
+          })
+        )
       ),
     };
-  },
+  }
 );
 
 router.post(
@@ -164,7 +164,7 @@ router.post(
       request,
       user,
       { title, content, summary },
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = {
@@ -173,7 +173,7 @@ router.post(
         verification,
       }),
     };
-  },
+  }
 );
 
 router.post(
@@ -193,7 +193,7 @@ router.post(
     await ChangeRequestService.submit(
       request,
       user,
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = {
@@ -202,7 +202,7 @@ router.post(
         verification,
       }),
     };
-  },
+  }
 );
 
 router.post(
@@ -222,7 +222,7 @@ router.post(
     const withdrawn = await ChangeRequestService.withdraw(
       request,
       user,
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = withdrawn
@@ -233,7 +233,7 @@ router.post(
           }),
         }
       : { success: true };
-  },
+  }
 );
 
 router.post(
@@ -253,7 +253,7 @@ router.post(
     await ChangeRequestService.rebase(
       request,
       user,
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = {
@@ -262,7 +262,7 @@ router.post(
         verification,
       }),
     };
-  },
+  }
 );
 
 // Only a person may accept or reject, never an API key, OAuth app or agent.
@@ -278,13 +278,13 @@ router.post(
     const { request, document } = await ChangeRequestService.loadVisible(
       id,
       user,
-      { transaction: ctx.transaction, allowIneligible: true },
+      { transaction: ctx.transaction, allowIneligible: true }
     );
     const result = await ChangeRequestService.accept(
       ctx,
       request,
       user,
-      proposalHash,
+      proposalHash
     );
 
     // Conflicts are answered without throwing, so that the transaction
@@ -312,7 +312,7 @@ router.post(
 
     const verification = await DocumentVerification.findOrBuildForDocument(
       document,
-      { transaction: ctx.transaction },
+      { transaction: ctx.transaction }
     );
     ctx.body = {
       data: await presentChangeRequest(request, document, user, {
@@ -320,7 +320,7 @@ router.post(
         verification,
       }),
     };
-  },
+  }
 );
 
 router.post(
@@ -341,7 +341,7 @@ router.post(
       request,
       user,
       reason,
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = {
@@ -350,7 +350,7 @@ router.post(
         verification,
       }),
     };
-  },
+  }
 );
 
 router.post(
@@ -369,11 +369,11 @@ router.post(
       request,
       user,
       text,
-      VerificationService.actorFromContext(ctx),
+      VerificationService.actorFromContext(ctx)
     );
 
     ctx.body = { data: await presentChangeRequestComment(comment) };
-  },
+  }
 );
 
 router.post(
@@ -405,7 +405,7 @@ router.post(
       pagination: { ...ctx.state.pagination, total },
       data: await Promise.all(comments.map(presentChangeRequestComment)),
     };
-  },
+  }
 );
 
 registerChangeRequestServiceRoutes(router);

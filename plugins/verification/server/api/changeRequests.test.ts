@@ -55,7 +55,7 @@ async function setup() {
 /** Creates a Draft through the API and returns its id. */
 async function createDraft(
   user: Awaited<ReturnType<typeof buildUser>>,
-  id: string,
+  id: string
 ) {
   const res = await server.post("/api/changeRequests.create", user, {
     body: { documentId: id },
@@ -236,9 +236,9 @@ describe("#changeRequests.update", () => {
           stale,
           user,
           { title: "Sneaky" },
-          { actorId: user.id, teamId: team.id, transaction },
-        ),
-      ),
+          { actorId: user.id, teamId: team.id, transaction }
+        )
+      )
     ).rejects.toThrow("Only a Draft can be changed");
 
     const stored = await ChangeRequest.findByPk(draft.id, {
@@ -359,7 +359,7 @@ describe("#changeRequests.submit with no stored content", () => {
     const { team, document } = await setup();
     await Document.update(
       { content: null },
-      { where: { id: document.id }, hooks: false },
+      { where: { id: document.id }, hooks: false }
     );
     const user = await buildUser({ teamId: team.id });
     const draft = await createDraft(user, document.id);
@@ -420,7 +420,7 @@ describe("#changeRequests.submit twice", () => {
 async function buildSubmitted(
   team: { id: string },
   documentId: string,
-  overrides: Partial<ChangeRequest> = {},
+  overrides: Partial<ChangeRequest> = {}
 ) {
   const author = await buildUser({ teamId: team.id });
   const request = await buildChangeRequest({
@@ -523,7 +523,7 @@ describe("#changeRequests.rebase", () => {
       rejectOnEmpty: true,
     });
     expect(stored.baseHash).toEqual(
-      VerificationRules.hashOf(document.title, document.content),
+      VerificationRules.hashOf(document.title, document.content)
     );
     expect(stored.content).toEqual(document.content);
   });
@@ -674,13 +674,13 @@ describe("#changeRequests.comment under lock", () => {
           actorId: reader.id,
           teamId: team.id,
           transaction,
-        }),
-      ),
+        })
+      )
     ).rejects.toThrow("A Draft cannot be commented on");
     expect(
       await ChangeRequestComment.count({
         where: { changeRequestId: request.id },
-      }),
+      })
     ).toEqual(0);
   });
 });
@@ -870,6 +870,6 @@ describe("#changeRequests.list", () => {
 it("hashOf matches contentHash for the stored document", async () => {
   const { document } = await setup();
   expect(VerificationRules.hashOf(document.title, document.content)).toEqual(
-    VerificationRules.contentHash(document),
+    VerificationRules.contentHash(document)
   );
 });

@@ -72,7 +72,7 @@ vi.mock("~/components/Verification/VerificationPopover", () => ({
 }));
 const t = vi.hoisted(
   () => (key: string, options?: Record<string, string>) =>
-    key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) => options?.[name] ?? ""),
+    key.replace(/{{\s*(\w+)\s*}}/g, (_m, name) => options?.[name] ?? "")
 );
 
 vi.mock("react-i18next", async () => {
@@ -106,7 +106,7 @@ async function renderList(onAssigned = vi.fn()) {
         <ThemeProvider theme={buildLightTheme({})}>
           <UnownedDocuments onAssigned={onAssigned} />
         </ThemeProvider>
-      </MemoryRouter>,
+      </MemoryRouter>
     );
   });
   return {
@@ -121,7 +121,7 @@ async function renderList(onAssigned = vi.fn()) {
 
 function button(container: HTMLElement, label: string) {
   return Array.from(container.querySelectorAll("button")).find(
-    (b) => b.textContent === label,
+    (b) => b.textContent === label
   );
 }
 
@@ -203,7 +203,7 @@ describe("UnownedDocuments", () => {
 
     expect(toastError).toHaveBeenCalledWith("boom");
     expect(container.textContent).toContain(
-      "Could not load unowned documents.",
+      "Could not load unowned documents."
     );
 
     postMock.mockResolvedValueOnce({ data: makeItems(1) });

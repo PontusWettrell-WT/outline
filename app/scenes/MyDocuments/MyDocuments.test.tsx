@@ -116,7 +116,7 @@ function setup(
     | (Omit<MyDocumentsResponse, "changeRequests"> &
         Partial<Pick<MyDocumentsResponse, "changeRequests">>)
     | undefined,
-  opts: { admin?: boolean; error?: boolean } = {},
+  opts: { admin?: boolean; error?: boolean } = {}
 ) {
   useMyDocumentsMock.mockReturnValue({
     data: data && { changeRequests: [], ...data },
@@ -138,7 +138,7 @@ async function renderPage() {
         <ThemeProvider theme={buildLightTheme({})}>
           <MyDocuments />
         </ThemeProvider>
-      </MemoryRouter>,
+      </MemoryRouter>
     );
   });
   return {
@@ -152,7 +152,7 @@ async function renderPage() {
 
 function buttons(container: HTMLElement, label: string) {
   return Array.from(container.querySelectorAll("button")).filter(
-    (b) => b.textContent === label,
+    (b) => b.textContent === label
   );
 }
 
@@ -214,13 +214,13 @@ describe("MyDocuments", () => {
     expect(rows[0].textContent).toContain("Review change request");
     expect(rows[0].textContent).toContain("· Fix typo");
     expect(rows[0].querySelector("a")?.getAttribute("href")).toBe(
-      "/change-requests/cr1",
+      "/change-requests/cr1"
     );
     expect(rows[1].textContent).toContain("Change request needs an update");
     expect(rows[1].textContent).toContain("· New wording");
     expect(rows[2].textContent).toContain("Pricing");
     expect(container.textContent).not.toContain(
-      "Nothing needs your attention.",
+      "Nothing needs your attention."
     );
     await unmount();
   });

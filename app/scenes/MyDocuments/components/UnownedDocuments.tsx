@@ -46,7 +46,7 @@ export function UnownedDocuments({ onAssigned }: Props) {
     try {
       const res = await client.post<{ data: UnownedDocumentItem[] }>(
         "/verifications.unowned",
-        { offset: offset.current, limit: PAGE_SIZE },
+        { offset: offset.current, limit: PAGE_SIZE }
       );
       offset.current += res.data.length;
       setItems((prev) => [...prev, ...res.data]);
@@ -77,7 +77,7 @@ export function UnownedDocuments({ onAssigned }: Props) {
       setItems((prev) => prev.filter((i) => i.documentId !== documentId));
       onAssigned();
     },
-    [onAssigned],
+    [onAssigned]
   );
 
   return (
@@ -178,7 +178,7 @@ const AssignContent = observer(function AssignContent({
   const { t } = useTranslation();
   const document = React.useMemo(
     () => ({ id: documentId, updatedAt: "" }),
-    [documentId],
+    [documentId]
   );
   const { info, perform } = useVerification(document);
   const [busy, setBusy] = React.useState(false);
@@ -195,7 +195,7 @@ const AssignContent = observer(function AssignContent({
         setBusy(false);
       }
     },
-    [perform, t],
+    [perform, t]
   );
 
   // The row leaves the list once an owner has been set.

@@ -157,7 +157,7 @@ function openRequest(document: Document, overrides: Partial<ChangeRequest>) {
 async function markVerified(
   verification: DocumentVerification,
   document: Document,
-  user: User,
+  user: User
 ) {
   const stored = await reload(document);
   await verification.update({
@@ -255,7 +255,7 @@ describe("#changeRequests.accept", () => {
     expect(after.status).toEqual(VerificationStatus.Verified);
     expect(after.verifiedById).toEqual(backupMember.id);
     expect(after.verifiedAt!.getTime()).toBeGreaterThan(
-      before.verifiedAt!.getTime(),
+      before.verifiedAt!.getTime()
     );
     expect(after.verifiedHash).toEqual(VerificationRules.contentHash(reloaded));
     expect(after.ownerUserId).toEqual(owner.id);
@@ -302,7 +302,7 @@ describe("#changeRequests.accept", () => {
     expect(afterAccept.verifiedById).toEqual(verified.verifiedById);
     expect(afterAccept.verifiedHash).toEqual(verified.verifiedHash);
     expect(afterAccept.verifiedAt!.getTime()).toEqual(
-      verified.verifiedAt!.getTime(),
+      verified.verifiedAt!.getTime()
     );
 
     await new VerificationProcessor().perform({
@@ -315,7 +315,7 @@ describe("#changeRequests.accept", () => {
       createdAt: new Date().toISOString(),
     });
     expect((await verificationOf(document)).status).toEqual(
-      VerificationStatus.Unverified,
+      VerificationStatus.Unverified
     );
   });
 
@@ -374,9 +374,9 @@ describe("#changeRequests.accept", () => {
       const after = await verificationOf(document);
       expect(after.status).toEqual(VerificationStatus.Verified);
       expect(after.verifiedHash).toEqual(
-        VerificationRules.contentHash(persisted),
+        VerificationRules.contentHash(persisted)
       );
-    },
+    }
   );
 
   it("accept leaves an Unverified or Outdated document's status unchanged", async () => {
@@ -496,7 +496,7 @@ describe("#changeRequests.accept", () => {
     expect(reloaded.text).toEqual(changed.text);
     expect(reloaded.content).toEqual(changed.content);
     expect(
-      await Revision.count({ where: { documentId: document.id } }),
+      await Revision.count({ where: { documentId: document.id } })
     ).toEqual(revisionsBefore);
 
     await request.reload();
@@ -508,7 +508,7 @@ describe("#changeRequests.accept", () => {
     expect(
       await Event.count({
         where: { name: "changeRequests.accept", modelId: request.id },
-      }),
+      })
     ).toEqual(0);
 
     const after = await verificationOf(document);
@@ -572,7 +572,7 @@ describe("#changeRequests.accept", () => {
     expect(res.status).toEqual(400);
     let body = await res.json();
     expect(body.message).toEqual(
-      "This document can no longer receive change requests",
+      "This document can no longer receive change requests"
     );
 
     const personal = await setup();
@@ -582,7 +582,7 @@ describe("#changeRequests.accept", () => {
     expect(res.status).toEqual(400);
     body = await res.json();
     expect(body.message).toEqual(
-      "This document can no longer receive change requests",
+      "This document can no longer receive change requests"
     );
 
     for (const { request } of [archived, personal]) {
@@ -647,7 +647,7 @@ describe("#changeRequests.accept", () => {
     expect(request.status).toEqual(ChangeRequestStatus.Open);
     expect(request.acceptedById).toBeNull();
     expect(await Event.count({ where: { documentId: document.id } })).toEqual(
-      eventsBefore,
+      eventsBefore
     );
 
     // Once the owner has seen the new proposal, it can be accepted.
@@ -657,7 +657,7 @@ describe("#changeRequests.accept", () => {
     const accepted = await accept(
       owner,
       request.id,
-      (await fresh.json()).data.proposalHash,
+      (await fresh.json()).data.proposalHash
     );
     expect(accepted.status).toEqual(200);
     expect((await reload(document)).title).toEqual("Another title");

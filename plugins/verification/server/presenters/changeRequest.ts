@@ -21,19 +21,19 @@ export function presentChangeRequest(
   request: ChangeRequest,
   document: Document,
   user: User,
-  options: { full: true; verification?: DocumentVerification },
+  options: { full: true; verification?: DocumentVerification }
 ): Promise<ChangeRequestItem>;
 export function presentChangeRequest(
   request: ChangeRequest,
   document: Document,
   user: User,
-  options: { full: boolean; verification?: DocumentVerification },
+  options: { full: boolean; verification?: DocumentVerification }
 ): Promise<ChangeRequestItem | ChangeRequestListItem>;
 export async function presentChangeRequest(
   request: ChangeRequest,
   document: Document,
   user: User,
-  options: { full: boolean; verification?: DocumentVerification },
+  options: { full: boolean; verification?: DocumentVerification }
 ): Promise<ChangeRequestItem | ChangeRequestListItem> {
   const verification =
     options.verification ??

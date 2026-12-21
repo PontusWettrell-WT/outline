@@ -72,11 +72,11 @@ export class ChangeRequestService {
   static async createDraft(
     document: Document,
     user: User,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     if (!(await VerificationRules.isEligible(document))) {
       throw ValidationError(
-        "Only published documents in shared collections can be changed by a request",
+        "Only published documents in shared collections can be changed by a request"
       );
     }
 
@@ -103,7 +103,7 @@ export class ChangeRequestService {
         title: stored.title,
         content,
       },
-      { transaction: actor.transaction },
+      { transaction: actor.transaction }
     );
   }
 
@@ -122,7 +122,7 @@ export class ChangeRequestService {
     request: ChangeRequest,
     user: User,
     changes: ChangeRequestDraftChanges,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     await this.lockAndReload(request, actor);
     this.assertEditableDraft(request, user);
@@ -164,11 +164,11 @@ export class ChangeRequestService {
     serviceName: string,
     user: User,
     proposal: ChangeRequestServiceProposal,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     if (!(await VerificationRules.isEligible(document))) {
       throw ValidationError(
-        "Only published documents in shared collections can be changed by a request",
+        "Only published documents in shared collections can be changed by a request"
       );
     }
 
@@ -200,7 +200,7 @@ export class ChangeRequestService {
         submittedAt: now,
         statusChangedAt: now,
       },
-      { transaction: actor.transaction },
+      { transaction: actor.transaction }
     );
 
     // Compare as stored, JSONB orders keys differently.
@@ -229,7 +229,7 @@ export class ChangeRequestService {
     request: ChangeRequest,
     user: User,
     proposal: ChangeRequestServiceProposal,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     const stored = await this.lockAndReload(request, actor);
     this.assertServiceOwn(request, user);
@@ -241,7 +241,7 @@ export class ChangeRequestService {
     }
     if (!(await VerificationRules.isEligible(stored))) {
       throw ValidationError(
-        "This document can no longer receive change requests",
+        "This document can no longer receive change requests"
       );
     }
     if (VerificationRules.contentHash(stored) !== proposal.baseHash) {
@@ -278,7 +278,7 @@ export class ChangeRequestService {
   static async withdrawFromService(
     request: ChangeRequest,
     user: User,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     const stored = await this.lockAndReload(request, actor);
     this.assertServiceOwn(request, user);
@@ -290,7 +290,7 @@ export class ChangeRequestService {
     }
     if (!(await VerificationRules.isEligible(stored))) {
       throw ValidationError(
-        "This document can no longer receive change requests",
+        "This document can no longer receive change requests"
       );
     }
 
@@ -315,7 +315,7 @@ export class ChangeRequestService {
   static async submit(
     request: ChangeRequest,
     user: User,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     const stored = await this.lockAndReload(request, actor);
     this.assertEditableDraft(request, user);
@@ -327,7 +327,7 @@ export class ChangeRequestService {
     this.assertChanged(request);
     if (VerificationRules.contentHash(stored) !== request.baseHash) {
       throw DocumentConflictError(
-        "The document changed while you were writing",
+        "The document changed while you were writing"
       );
     }
 
@@ -355,7 +355,7 @@ export class ChangeRequestService {
   static async withdraw(
     request: ChangeRequest,
     user: User,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest | null> {
     const stored = await this.lockAndReload(request, actor);
     this.assertAuthor(request, user);
@@ -396,7 +396,7 @@ export class ChangeRequestService {
   static async rebase(
     request: ChangeRequest,
     user: User,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     const stored = await this.lockAndReload(request, actor);
     this.assertAuthor(request, user);
@@ -405,7 +405,7 @@ export class ChangeRequestService {
       request.status !== ChangeRequestStatus.Draft
     ) {
       throw ValidationError(
-        "Only a request that needs an update can be updated",
+        "Only a request that needs an update can be updated"
       );
     }
 
@@ -442,7 +442,7 @@ export class ChangeRequestService {
     request: ChangeRequest,
     user: User,
     text: string,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequestComment> {
     const document = await this.lockAndReload(request, actor);
     if (request.status === ChangeRequestStatus.Draft) {
@@ -456,7 +456,7 @@ export class ChangeRequestService {
         userId: user.id,
         text,
       },
-      { transaction: actor.transaction },
+      { transaction: actor.transaction }
     );
 
     await this.emit("changeRequests.comment", request, document, actor, {
@@ -488,7 +488,7 @@ export class ChangeRequestService {
     ctx: Context,
     request: ChangeRequest,
     user: User,
-    proposalHash: string,
+    proposalHash: string
   ): Promise<"accepted" | "stale_proposal" | "conflict"> {
     const actor = VerificationService.actorFromContext(ctx);
     const { transaction } = actor;
@@ -496,7 +496,7 @@ export class ChangeRequestService {
       request,
       user,
       actor,
-      [ChangeRequestStatus.Open],
+      [ChangeRequestStatus.Open]
     );
 
     // The request was read again under the lock, so this is what would be
@@ -584,7 +584,7 @@ export class ChangeRequestService {
     request: ChangeRequest,
     user: User,
     reason: string,
-    actor: VerificationActor,
+    actor: VerificationActor
   ): Promise<ChangeRequest> {
     const { document } = await this.lockForReview(request, user, actor, [
       ChangeRequestStatus.Open,
@@ -621,7 +621,7 @@ export class ChangeRequestService {
       lock?: boolean;
       transaction?: Transaction;
       allowIneligible?: boolean;
-    } = {},
+    } = {}
   ): Promise<LoadedChangeRequest> {
     const { transaction } = options;
     const request = await ChangeRequest.findOne({
@@ -670,7 +670,7 @@ export class ChangeRequestService {
     request: ChangeRequest,
     document: Document,
     verification: DocumentVerification,
-    user: User,
+    user: User
   ): Promise<ChangeRequestAbilities> {
     const { status } = request;
     const isAuthor = request.authorUserId === user.id;
@@ -689,7 +689,8 @@ export class ChangeRequestService {
       submit: isAuthor && isDraft,
       withdraw: isAuthor && (isDraft || isReviewable),
       rebase:
-        isAuthor && (status === ChangeRequestStatus.NeedsRebase || isStaleDraft),
+        isAuthor &&
+        (status === ChangeRequestStatus.NeedsRebase || isStaleDraft),
       accept: status === ChangeRequestStatus.Open && canReview,
       reject: isReviewable && canReview,
       comment: !isDraft && !!can(user, "read", document),
@@ -711,7 +712,7 @@ export class ChangeRequestService {
     request: ChangeRequest,
     document: Pick<Document, "id" | "collectionId">,
     actor: VerificationActor,
-    data: { commentId?: string } = {},
+    data: { commentId?: string } = {}
   ) {
     await Event.create(
       {
@@ -725,7 +726,7 @@ export class ChangeRequestService {
         collectionId: document.collectionId,
         data: { status: request.status, ...data },
       },
-      { transaction: actor.transaction },
+      { transaction: actor.transaction }
     );
   }
 
@@ -738,7 +739,7 @@ export class ChangeRequestService {
   private static async lockAndReload(
     request: ChangeRequest,
     actor: VerificationActor,
-    options: { includeState?: boolean } = {},
+    options: { includeState?: boolean } = {}
   ): Promise<Document> {
     const { transaction } = actor;
     const stored = await Document.findByPk(request.documentId, {
@@ -764,19 +765,19 @@ export class ChangeRequestService {
     request: ChangeRequest,
     user: User,
     actor: VerificationActor,
-    statuses: ChangeRequestStatus[],
+    statuses: ChangeRequestStatus[]
   ): Promise<{ document: Document; verification: DocumentVerification }> {
     const document = await this.lockAndReload(request, actor, {
       includeState: true,
     });
     const verification = await DocumentVerification.findOrBuildForDocument(
       document,
-      { transaction: actor.transaction },
+      { transaction: actor.transaction }
     );
 
     if (!(await VerificationRules.isEligible(document))) {
       throw ValidationError(
-        "This document can no longer receive change requests",
+        "This document can no longer receive change requests"
       );
     }
     if (!statuses.includes(request.status)) {
@@ -787,7 +788,7 @@ export class ChangeRequestService {
       !(await VerificationRules.canVerify(user, verification))
     ) {
       throw AuthorizationError(
-        "Only an owner who did not propose it can review this request",
+        "Only an owner who did not propose it can review this request"
       );
     }
 
@@ -804,7 +805,7 @@ export class ChangeRequestService {
   static async markNeedsRebase(
     request: ChangeRequest,
     document: Document,
-    actor: VerificationActor,
+    actor: VerificationActor
   ) {
     request.status = ChangeRequestStatus.NeedsRebase;
     request.statusChangedAt = new Date();
@@ -821,14 +822,14 @@ export class ChangeRequestService {
    * @returns the SHA-256 hex digest.
    */
   static proposalHashOf(
-    request: Pick<ChangeRequest, "title" | "content" | "baseHash">,
+    request: Pick<ChangeRequest, "title" | "content" | "baseHash">
   ): string {
     return createHash("sha256")
       .update(
         JSON.stringify({
           proposal: VerificationRules.hashOf(request.title, request.content),
           baseHash: request.baseHash,
-        }),
+        })
       )
       .digest("hex");
   }

@@ -43,7 +43,11 @@ function DraftEditor({ request, perform, conflict }: Props) {
     title: string;
     summary: string;
     content: ProsemirrorData | undefined;
-  }>({ title: request.title, summary: request.summary ?? "", content: undefined });
+  }>({
+    title: request.title,
+    summary: request.summary ?? "",
+    content: undefined,
+  });
   const dirty = React.useRef(false);
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
   const performRef = React.useRef(perform);
@@ -177,14 +181,19 @@ function DraftEditor({ request, perform, conflict }: Props) {
         <section>
           <Heading as="h2">{t("Your earlier proposal")}</Heading>
           <ProposalDiff
-            before={{ title: previous.baseTitle, content: previous.baseContent }}
+            before={{
+              title: previous.baseTitle,
+              content: previous.baseContent,
+            }}
             after={{ title: previous.title, content: previous.content }}
           />
         </section>
       )}
       {documentChanged && (
         <Banner role="alert">
-          <Text as="span">{t("The document changed while you were writing")}</Text>
+          <Text as="span">
+            {t("The document changed while you were writing")}
+          </Text>
           <Button onClick={handleUpdate} disabled={busy} neutral>
             {t("Update")}
           </Button>
