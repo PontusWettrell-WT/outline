@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { Node } from "prosemirror-model";
 import type { Transaction } from "sequelize";
 import { withTrailingNode } from "@shared/editor/lib/trailingNode";
@@ -85,6 +86,8 @@ export class ChangeRequestService {
       transaction: actor.transaction,
       rejectOnEmpty: true,
     });
+    // The base hash is what submit and accept compare with, the base content
+    // is for display, so it is filled in when the document has none stored.
     const content = stored.content ?? (await DocumentHelper.toJSON(stored));
 
     return ChangeRequest.create(
@@ -96,7 +99,7 @@ export class ChangeRequestService {
         status: ChangeRequestStatus.Draft,
         baseTitle: stored.title,
         baseContent: content,
-        baseHash: VerificationRules.hashOf(stored.title, content),
+        baseHash: VerificationRules.contentHash(stored),
         title: stored.title,
         content,
       },
@@ -107,7 +110,8 @@ export class ChangeRequestService {
   /**
    * Changes the title, content or summary of a Draft.
    *
-   * @param request the Draft.
+   * @param request the Draft. It is read again under a lock, so a save that
+   * loaded it before it was submitted cannot change the submitted request.
    * @param user the person updating, who must be its author.
    * @param changes the fields to change.
    * @param actor the actor information.
@@ -120,6 +124,7 @@ export class ChangeRequestService {
     changes: ChangeRequestDraftChanges,
     actor: VerificationActor,
   ): Promise<ChangeRequest> {
+    await this.lockAndReload(request, actor);
     this.assertEditableDraft(request, user);
 
     if (changes.content !== undefined) {
@@ -376,15 +381,17 @@ export class ChangeRequestService {
   }
 
   /**
-   * Starts updating a request that needs a rebase. The earlier proposal is
-   * kept for reference, and the base and proposal become the document as it
-   * is stored now. The request is a Draft until it is submitted again.
+   * Starts updating a request that needs a rebase, or a Draft whose document
+   * changed while it was written. The earlier proposal is kept for reference,
+   * and the base and proposal become the document as it is stored now. The
+   * request is a Draft until it is submitted again.
    *
    * @param request the request.
    * @param user the person updating, who must be its author.
    * @param actor the actor information.
    * @returns the request as a Draft.
-   * @throws ValidationError if the request does not need a rebase.
+   * @throws ValidationError if the request is neither a Draft nor needs a
+   * rebase.
    */
   static async rebase(
     request: ChangeRequest,
@@ -393,7 +400,10 @@ export class ChangeRequestService {
   ): Promise<ChangeRequest> {
     const stored = await this.lockAndReload(request, actor);
     this.assertAuthor(request, user);
-    if (request.status !== ChangeRequestStatus.NeedsRebase) {
+    if (
+      request.status !== ChangeRequestStatus.NeedsRebase &&
+      request.status !== ChangeRequestStatus.Draft
+    ) {
       throw ValidationError(
         "Only a request that needs an update can be updated",
       );
@@ -408,7 +418,7 @@ export class ChangeRequestService {
     };
     request.baseTitle = stored.title;
     request.baseContent = content;
-    request.baseHash = VerificationRules.hashOf(stored.title, content);
+    request.baseHash = VerificationRules.contentHash(stored);
     request.title = stored.title;
     request.content = content;
     request.status = ChangeRequestStatus.Draft;
@@ -420,7 +430,8 @@ export class ChangeRequestService {
    * Adds a comment to a request. Closed requests can be discussed, Drafts
    * cannot.
    *
-   * @param request the request, which the user can see.
+   * @param request the request, which the user can see. Its status is checked
+   * again under a lock.
    * @param user the commenter.
    * @param text the comment, already trimmed.
    * @param actor the actor information.
@@ -433,6 +444,7 @@ export class ChangeRequestService {
     text: string,
     actor: VerificationActor,
   ): Promise<ChangeRequestComment> {
+    const document = await this.lockAndReload(request, actor);
     if (request.status === ChangeRequestStatus.Draft) {
       throw ValidationError("A Draft cannot be commented on");
     }
@@ -446,10 +458,6 @@ export class ChangeRequestService {
       },
       { transaction: actor.transaction },
     );
-    const document = await Document.findByPk(request.documentId, {
-      transaction: actor.transaction,
-      rejectOnEmpty: true,
-    });
 
     await this.emit("changeRequests.comment", request, document, actor, {
       commentId: comment.id,
@@ -493,9 +501,7 @@ export class ChangeRequestService {
 
     // The request was read again under the lock, so this is what would be
     // applied: it must be exactly what the owner reviewed.
-    if (
-      VerificationRules.hashOf(request.title, request.content) !== proposalHash
-    ) {
+    if (this.proposalHashOf(request) !== proposalHash) {
       return "stale_proposal";
     }
 
@@ -503,6 +509,13 @@ export class ChangeRequestService {
       await this.markNeedsRebase(request, document, actor);
       return "conflict";
     }
+
+    // Only a verification of the text as stored is carried over. An edit that
+    // was saved but not yet seen by the edit detector was never verified, and
+    // must not be covered by stamping this proposal as verified.
+    const keepVerified =
+      verification.status === VerificationStatus.Verified &&
+      verification.verifiedHash === VerificationRules.contentHash(document);
 
     // Normalise as the editor and the API update path do, so that a live
     // editor saving this state back does not find a difference.
@@ -519,7 +532,7 @@ export class ChangeRequestService {
     await Revision.createFromDocument(ctx, document);
 
     const now = new Date();
-    if (verification.status === VerificationStatus.Verified) {
+    if (keepVerified) {
       // Hash the content as stored, JSONB orders keys differently.
       const stored = await Document.findByPk(document.id, {
         transaction,
@@ -667,12 +680,16 @@ export class ChangeRequestService {
       status === ChangeRequestStatus.NeedsRebase;
     const canReview =
       !isAuthor && (await VerificationRules.canVerify(user, verification));
+    // A Draft can be updated when the document changed while it was written.
+    const isStaleDraft =
+      isDraft && VerificationRules.contentHash(document) !== request.baseHash;
 
     return {
       edit: isAuthor && isDraft,
       submit: isAuthor && isDraft,
       withdraw: isAuthor && (isDraft || isReviewable),
-      rebase: isAuthor && status === ChangeRequestStatus.NeedsRebase,
+      rebase:
+        isAuthor && (status === ChangeRequestStatus.NeedsRebase || isStaleDraft),
       accept: status === ChangeRequestStatus.Open && canReview,
       reject: isReviewable && canReview,
       comment: !isDraft && !!can(user, "read", document),
@@ -795,10 +812,33 @@ export class ChangeRequestService {
     await this.emit("changeRequests.needs_rebase", request, document, actor);
   }
 
+  /**
+   * The hash of a proposal as an owner reviews it: its title and content and
+   * the base they are proposed against, so the same text proposed against
+   * another base is a different proposal.
+   *
+   * @param request the request, as stored.
+   * @returns the SHA-256 hex digest.
+   */
+  static proposalHashOf(
+    request: Pick<ChangeRequest, "title" | "content" | "baseHash">,
+  ): string {
+    return createHash("sha256")
+      .update(
+        JSON.stringify({
+          proposal: VerificationRules.hashOf(request.title, request.content),
+          baseHash: request.baseHash,
+        }),
+      )
+      .digest("hex");
+  }
+
   private static assertChanged(request: ChangeRequest) {
+    // Compared with the base as shown, which is filled in when the document
+    // had no stored content, rather than with the base hash.
     if (
       VerificationRules.hashOf(request.title, request.content) ===
-      request.baseHash
+      VerificationRules.hashOf(request.baseTitle, request.baseContent)
     ) {
       throw ValidationError("Your proposal makes no changes");
     }

@@ -32,6 +32,7 @@ import { getTestServer } from "@server/test/support";
 import type { DocumentEvent } from "@server/types";
 import { ChangeRequestStatus } from "../../shared/changeRequests";
 import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
+import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationProcessor } from "../processors/VerificationProcessor";
 
@@ -183,7 +184,7 @@ function asDocumentEvent(event: Event): DocumentEvent {
 /** The proposal hash of a request as stored, what an owner would review. */
 async function proposalHashOf(id: string) {
   const request = await ChangeRequest.findByPk(id, { rejectOnEmpty: true });
-  return VerificationRules.hashOf(request.title, request.content);
+  return ChangeRequestService.proposalHashOf(request);
 }
 
 async function accept(user: User, id: string, proposalHash?: string) {
@@ -281,6 +282,41 @@ describe("#changeRequests.accept", () => {
       where: { name: "documents.unverify", documentId: document.id },
     });
     expect(unverified).toEqual(0);
+  });
+
+  it("accept does not stamp Verified over a direct edit nobody verified", async () => {
+    const { owner, author, document, verification } = await setup();
+    await markVerified(verification, document, owner);
+    const verified = await verificationOf(document);
+
+    // A direct edit is saved, but the edit detector has not run yet.
+    await document.update({ title: "Edited, never verified" });
+    const request = await openRequest(await reload(document), {
+      authorUserId: author.id,
+    });
+
+    const res = await accept(owner, request.id);
+    expect(res.status).toEqual(200);
+
+    const afterAccept = await verificationOf(document);
+    expect(afterAccept.verifiedById).toEqual(verified.verifiedById);
+    expect(afterAccept.verifiedHash).toEqual(verified.verifiedHash);
+    expect(afterAccept.verifiedAt!.getTime()).toEqual(
+      verified.verifiedAt!.getTime(),
+    );
+
+    await new VerificationProcessor().perform({
+      name: "documents.update",
+      documentId: document.id,
+      collectionId: document.collectionId!,
+      teamId: document.teamId,
+      actorId: owner.id,
+      ip: null,
+      createdAt: new Date().toISOString(),
+    });
+    expect((await verificationOf(document)).status).toEqual(
+      VerificationStatus.Unverified,
+    );
   });
 
   it.each([
@@ -625,6 +661,37 @@ describe("#changeRequests.accept", () => {
     );
     expect(accepted.status).toEqual(200);
     expect((await reload(document)).title).toEqual("Another title");
+  });
+
+  it("accept returns 409 when the same proposal was resubmitted on a new base", async () => {
+    const { owner, author, document, request } = await setup();
+    const info = await server.post("/api/changeRequests.info", owner, {
+      body: { id: request.id },
+    });
+    const reviewed = (await info.json()).data.proposalHash;
+
+    // The document changes, and the author proposes the same text again on it.
+    await document.update({ title: "Edited directly" });
+    await request.update({ status: ChangeRequestStatus.NeedsRebase });
+    for (const [route, body] of [
+      ["rebase", { id: request.id }],
+      [
+        "update",
+        { id: request.id, title: proposedTitle, content: proposedContent },
+      ],
+      ["submit", { id: request.id }],
+    ] as const) {
+      const res = await server.post(`/api/changeRequests.${route}`, author, {
+        body,
+      });
+      expect(res.status).toEqual(200);
+    }
+
+    const res = await accept(owner, request.id, reviewed);
+
+    expect(res.status).toEqual(409);
+    expect((await res.json()).error).toEqual("change_request_conflict");
+    expect((await reload(document)).title).toEqual("Edited directly");
   });
 
   it("accept without a proposalHash returns 400", async () => {

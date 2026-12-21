@@ -1,5 +1,11 @@
 import { CollectionPermission } from "@shared/types";
-import { ChangeRequest, Event, UserMembership } from "@server/models";
+import {
+  ChangeRequest,
+  ChangeRequestComment,
+  Document,
+  Event,
+  UserMembership,
+} from "@server/models";
 import {
   buildApiKey,
   buildChangeRequest,
@@ -10,8 +16,10 @@ import {
   buildTeam,
   buildUser,
 } from "@server/test/factories";
+import { sequelize } from "@server/storage/database";
 import { getTestServer } from "@server/test/support";
 import { ChangeRequestStatus } from "../../shared/changeRequests";
+import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
 
 const server = getTestServer();
@@ -183,6 +191,76 @@ describe("#changeRequests.update", () => {
     expect(res.status).toEqual(400);
   });
 
+  it("update after submit returns 400 and leaves the content unchanged", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, content: changedContent, summary: "Reword" },
+    });
+    await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+
+    const res = await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, title: "Sneaky", content: document.content },
+    });
+
+    expect(res.status).toEqual(400);
+    const stored = await ChangeRequest.findByPk(draft.id, {
+      rejectOnEmpty: true,
+    });
+    expect(stored.status).toEqual(ChangeRequestStatus.Open);
+    expect(stored.title).toEqual(document.title);
+    expect(stored.content).toEqual(changedContent);
+  });
+
+  it("an autosave that loaded the Draft before it was submitted cannot change it", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, content: changedContent, summary: "Reword" },
+    });
+    // The autosave read the request while it was still a Draft.
+    const stale = await ChangeRequest.findByPk(draft.id, {
+      rejectOnEmpty: true,
+    });
+    await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+
+    await expect(
+      sequelize.transaction((transaction) =>
+        ChangeRequestService.updateDraft(
+          stale,
+          user,
+          { title: "Sneaky" },
+          { actorId: user.id, teamId: team.id, transaction },
+        ),
+      ),
+    ).rejects.toThrow("Only a Draft can be changed");
+
+    const stored = await ChangeRequest.findByPk(draft.id, {
+      rejectOnEmpty: true,
+    });
+    expect(stored.status).toEqual(ChangeRequestStatus.Open);
+    expect(stored.title).toEqual(document.title);
+  });
+
+  it("update on an ineligible document returns 404", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+    await document.update({ archivedAt: new Date() });
+
+    const res = await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, summary: "Still mine" },
+    });
+
+    expect(res.status).toEqual(404);
+  });
+
   it("rejects invalid content", async () => {
     const { team, document } = await setup();
     const user = await buildUser({ teamId: team.id });
@@ -273,6 +351,43 @@ describe("#changeRequests.submit", () => {
 
     expect(res.status).toEqual(409);
     expect(body.message).toEqual("The document changed while you were writing");
+  });
+});
+
+describe("#changeRequests.submit with no stored content", () => {
+  it("a Draft of a document without stored content can be submitted", async () => {
+    const { team, document } = await setup();
+    await Document.update(
+      { content: null },
+      { where: { id: document.id }, hooks: false },
+    );
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+    expect(draft.baseContent).toBeTruthy();
+    const stored = await Document.findByPk(document.id, {
+      rejectOnEmpty: true,
+    });
+    const request = await ChangeRequest.findByPk(draft.id, {
+      rejectOnEmpty: true,
+    });
+    expect(request.baseHash).toEqual(VerificationRules.contentHash(stored));
+
+    // Unchanged is still unchanged.
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, summary: "Reword" },
+    });
+    const unchanged = await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+    expect(unchanged.status).toEqual(400);
+
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, content: changedContent },
+    });
+    const res = await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+    expect(res.status).toEqual(200);
   });
 });
 
@@ -424,6 +539,59 @@ describe("#changeRequests.rebase", () => {
     expect(res.status).toEqual(400);
   });
 
+  it("rebase of a Draft whose document changed lets the author update and submit", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+    expect(draft.abilities.rebase).toBe(false);
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, content: changedContent, summary: "Reword" },
+    });
+    await document.update({ title: "Edited by someone else" });
+
+    const blocked = await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+    expect(blocked.status).toEqual(409);
+    const info = await server.post("/api/changeRequests.info", user, {
+      body: { id: draft.id },
+    });
+    expect((await info.json()).data.abilities.rebase).toBe(true);
+
+    const rebase = await server.post("/api/changeRequests.rebase", user, {
+      body: { id: draft.id },
+    });
+    const rebased = await rebase.json();
+    expect(rebase.status).toEqual(200);
+    expect(rebased.data.status).toEqual(ChangeRequestStatus.Draft);
+    expect(rebased.data.baseTitle).toEqual("Edited by someone else");
+    expect(rebased.data.previousProposal.content).toEqual(changedContent);
+    expect(rebased.data.submittedAt).toBeNull();
+    expect(rebased.data.abilities.rebase).toBe(false);
+
+    await server.post("/api/changeRequests.update", user, {
+      body: { id: draft.id, content: changedContent },
+    });
+    const res = await server.post("/api/changeRequests.submit", user, {
+      body: { id: draft.id },
+    });
+    expect(res.status).toEqual(200);
+    expect((await res.json()).data.status).toEqual(ChangeRequestStatus.Open);
+  });
+
+  it("rebase of someone else's Draft returns 404", async () => {
+    const { team, document } = await setup();
+    const user = await buildUser({ teamId: team.id });
+    const other = await buildUser({ teamId: team.id });
+    const draft = await createDraft(user, document.id);
+
+    const res = await server.post("/api/changeRequests.rebase", other, {
+      body: { id: draft.id },
+    });
+
+    expect(res.status).toEqual(404);
+  });
+
   it("rebase then submit reopens the request", async () => {
     const { team, document } = await setup();
     const { author, request } = await buildSubmitted(team, document.id, {
@@ -482,6 +650,38 @@ describe("#changeRequests.comment", () => {
       body: { id: open.id, text: "   " },
     });
     expect(blank.status).toEqual(400);
+  });
+});
+
+describe("#changeRequests.comment under lock", () => {
+  it("a comment on a request that went back to Draft is refused", async () => {
+    const { team, document } = await setup();
+    const reader = await buildUser({ teamId: team.id });
+    const { author, request } = await buildSubmitted(team, document.id, {
+      status: ChangeRequestStatus.NeedsRebase,
+    });
+    // The commenter read the request before its author started updating it.
+    const stale = await ChangeRequest.findByPk(request.id, {
+      rejectOnEmpty: true,
+    });
+    await server.post("/api/changeRequests.rebase", author, {
+      body: { id: request.id },
+    });
+
+    await expect(
+      sequelize.transaction((transaction) =>
+        ChangeRequestService.comment(stale, reader, "Hi", {
+          actorId: reader.id,
+          teamId: team.id,
+          transaction,
+        }),
+      ),
+    ).rejects.toThrow("A Draft cannot be commented on");
+    expect(
+      await ChangeRequestComment.count({
+        where: { changeRequestId: request.id },
+      }),
+    ).toEqual(0);
   });
 });
 
