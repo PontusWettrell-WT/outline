@@ -67,6 +67,14 @@ const WEBHOOK_EVENTS = {
     "collections.move",
     "collections.permission_changed",
   ],
+  changeRequests: [
+    "changeRequests.create",
+    "changeRequests.accept",
+    "changeRequests.reject",
+    "changeRequests.needs_rebase",
+    "changeRequests.withdraw",
+    "changeRequests.comment",
+  ],
   comments: ["comments.create", "comments.update", "comments.delete"],
   revisions: ["revisions.create"],
   fileOperations: [

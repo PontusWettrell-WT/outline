@@ -7,7 +7,13 @@ import { AuthorizationError, NotFoundError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
 import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
-import { Document, DocumentVerification, User } from "@server/models";
+import {
+  ChangeRequest,
+  ChangeRequestComment,
+  Document,
+  DocumentVerification,
+  User,
+} from "@server/models";
 import pagination, {
   paginateQuery,
 } from "@server/routes/api/middlewares/pagination";
@@ -18,6 +24,7 @@ import {
   VerificationStatus,
 } from "../../shared/types";
 import { eligibleDocumentInclude } from "../queries";
+import { presentChangeRequestServiceItem } from "../presenters/changeRequestServiceItem";
 import { presentServiceItem } from "../presenters/serviceItem";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
@@ -29,6 +36,7 @@ const ServiceRoutes = [
   "verifications.serviceChanged",
   "verifications.serviceInfo",
   "verifications.serviceAdmins",
+  "verifications.serviceChangeRequest",
   "verifications.markOutdated",
 ];
 
@@ -136,6 +144,54 @@ export function registerServiceRoutes(router: Router) {
       const verification =
         await DocumentVerification.findOrBuildForDocument(document);
       ctx.body = { data: await presentServiceItem(verification, document) };
+    }
+  );
+
+  router.post(
+    "verifications.serviceChangeRequest",
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
+    validate(T.VerificationsServiceChangeRequestSchema),
+    async (ctx: Context<T.VerificationsServiceChangeRequestReq>) => {
+      const { changeRequestId, event, commentId } = ctx.input.body;
+      const { user } = ctx.auth;
+
+      const request = await ChangeRequest.findOne({
+        where: { id: changeRequestId, teamId: user.teamId },
+      });
+      const document =
+        request &&
+        (await Document.findOne({
+          where: { id: request.documentId, teamId: user.teamId },
+        }));
+      if (
+        !request ||
+        !document ||
+        !(await VerificationRules.isEligible(document))
+      ) {
+        throw NotFoundError("Change request could not be found");
+      }
+
+      const comment = commentId
+        ? await ChangeRequestComment.findOne({
+            where: { id: commentId, changeRequestId: request.id },
+          })
+        : null;
+      if (event === "changeRequests.comment" && !comment) {
+        throw NotFoundError("Comment could not be found");
+      }
+
+      const verification =
+        await DocumentVerification.findOrBuildForDocument(document);
+      ctx.body = {
+        data: await presentChangeRequestServiceItem({
+          request,
+          document,
+          verification,
+          event,
+          comment,
+        }),
+      };
     }
   );
 

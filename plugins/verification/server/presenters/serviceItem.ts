@@ -46,7 +46,15 @@ export async function presentServiceItem(
   };
 }
 
-async function findOwners(
+/**
+ * Finds the people to notify for the owner of a document: the owner, or the
+ * active members of the owning group. Suspended users and users without an
+ * email are left out. The list is empty for an unowned document.
+ *
+ * @param verification the verification state of the document.
+ * @returns the owners, ordered by name.
+ */
+export async function findOwners(
   verification: DocumentVerification
 ): Promise<VerificationServiceOwner[]> {
   let userIds: string[] = [];

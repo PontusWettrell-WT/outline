@@ -144,6 +144,30 @@ export type VerificationsServiceInfoReq = z.infer<
   typeof VerificationsServiceInfoSchema
 >;
 
+export const VerificationsServiceChangeRequestSchema = BaseSchema.extend({
+  body: z.object({
+    /** The change request the event is about. */
+    changeRequestId: z.uuid(),
+
+    /** The event to find the people to notify for. */
+    event: z.enum([
+      "changeRequests.create",
+      "changeRequests.accept",
+      "changeRequests.reject",
+      "changeRequests.needs_rebase",
+      "changeRequests.withdraw",
+      "changeRequests.comment",
+    ]),
+
+    /** The comment, for `changeRequests.comment`. */
+    commentId: z.uuid().optional(),
+  }),
+});
+
+export type VerificationsServiceChangeRequestReq = z.infer<
+  typeof VerificationsServiceChangeRequestSchema
+>;
+
 export const VerificationsServiceAdminsSchema = BaseSchema.extend({
   body: z.object({}),
 });

@@ -348,12 +348,24 @@ export default class DeliverWebhookTask extends BaseTask<Props> {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private async handleChangeRequestEvent(
-    _subscription: WebhookSubscription,
-    _event: ChangeRequestEvent
+    subscription: WebhookSubscription,
+    event: ChangeRequestEvent
   ): Promise<void> {
-    // Delivered in a later change.
+    // The content of the proposal is left out on purpose.
+    await this.sendWebhook({
+      event,
+      subscription,
+      payload: {
+        id: event.modelId,
+        model: {
+          id: event.modelId,
+          documentId: event.documentId,
+          status: event.data.status,
+          commentId: event.data.commentId,
+        },
+      },
+    });
   }
 
   private async handleAttachmentEvent(

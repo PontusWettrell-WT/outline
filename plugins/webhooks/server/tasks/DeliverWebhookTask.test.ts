@@ -11,6 +11,7 @@ import { can } from "@server/policies";
 import {
   buildAdmin,
   buildAttachment,
+  buildChangeRequest,
   buildCollection,
   buildComment,
   buildDocument,
@@ -22,6 +23,7 @@ import {
 } from "@server/test/factories";
 import type {
   AttachmentEvent,
+  ChangeRequestEvent,
   CommentEvent,
   DocumentEvent,
   RevisionEvent,
@@ -397,6 +399,80 @@ describe("DeliverWebhookTask", () => {
     expect(captured[0].request.headers.get("Outline-Signature")).toMatch(
       /^t=[0-9]+,s=[a-z0-9]+$/
     );
+  });
+
+  it("delivers changeRequests.create to a subscription for changeRequests", async () => {
+    const user = await buildUser();
+    const subscription = await buildWebhookSubscription({
+      teamId: user.teamId,
+      createdById: user.id,
+      url: "http://example.com",
+      events: ["changeRequests"],
+    });
+    const request = await buildChangeRequest({
+      teamId: user.teamId,
+      authorUserId: user.id,
+    });
+    const captured = captureWebhook("http://example.com");
+
+    const event: ChangeRequestEvent = {
+      name: "changeRequests.create",
+      modelId: request.id,
+      documentId: request.documentId,
+      collectionId: null,
+      teamId: user.teamId,
+      actorId: user.id,
+      data: { status: request.status },
+      ip,
+    };
+    await new DeliverWebhookTask().perform({
+      subscriptionId: subscription.id,
+      event,
+    });
+
+    expect(captured.length).toBe(1);
+    const parsedBody = JSON.parse(captured[0].body);
+    expect(parsedBody.payload.id).toBe(request.id);
+    expect(parsedBody.payload.model).toEqual({
+      id: request.id,
+      documentId: request.documentId,
+      status: request.status,
+    });
+  });
+
+  it("delivers commentId for changeRequests.comment", async () => {
+    const user = await buildUser();
+    const subscription = await buildWebhookSubscription({
+      teamId: user.teamId,
+      createdById: user.id,
+      url: "http://example.com",
+      events: ["changeRequests.comment"],
+    });
+    const request = await buildChangeRequest({
+      teamId: user.teamId,
+      authorUserId: user.id,
+    });
+    const commentId = "6b5c1e7a-0b6e-4c64-9d57-2a2b0d0c4d11";
+    const captured = captureWebhook("http://example.com");
+
+    const event: ChangeRequestEvent = {
+      name: "changeRequests.comment",
+      modelId: request.id,
+      documentId: request.documentId,
+      collectionId: null,
+      teamId: user.teamId,
+      actorId: user.id,
+      data: { status: request.status, commentId },
+      ip,
+    };
+    await new DeliverWebhookTask().perform({
+      subscriptionId: subscription.id,
+      event,
+    });
+
+    expect(captured.length).toBe(1);
+    const parsedBody = JSON.parse(captured[0].body);
+    expect(parsedBody.payload.model.commentId).toBe(commentId);
   });
 
   it("should include the document collectionId in comment events", async () => {

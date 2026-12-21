@@ -1,10 +1,13 @@
 import { subMonths } from "date-fns";
 import { CollectionPermission } from "@shared/types";
+import env from "@server/env";
 import { Event } from "@server/models";
-import type { DocumentVerification, User } from "@server/models";
+import type { ChangeRequest, DocumentVerification, User } from "@server/models";
 import {
   buildAdmin,
   buildApiKey,
+  buildChangeRequest,
+  buildChangeRequestComment,
   buildCollection,
   buildDocument,
   buildDocumentVerification,
@@ -14,6 +17,7 @@ import {
   buildUser,
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
 import { OutdatedReasonKind, VerificationStatus } from "../../shared/types";
 
 const server = getTestServer();
@@ -24,6 +28,7 @@ const ServiceScopes = [
   "/api/verifications.serviceInfo",
   "/api/verifications.serviceAdmins",
   "/api/verifications.markOutdated",
+  "/api/verifications.serviceChangeRequest",
 ];
 
 /**
@@ -578,5 +583,190 @@ describe("outdatedReason.by", () => {
       name: ctx.owner.name,
     });
     expect((await expiredRes.json()).data.outdatedReason.by).toBeNull();
+  });
+});
+
+describe("#verifications.serviceChangeRequest", () => {
+  async function build(
+    ctx: Awaited<ReturnType<typeof setup>>,
+    overrides: Partial<ChangeRequest> = {}
+  ) {
+    const { document } = await buildVerified(ctx, 1);
+    const author = await buildUser({ teamId: ctx.team.id });
+    const request = await buildChangeRequest({
+      teamId: ctx.team.id,
+      documentId: document.id,
+      authorUserId: author.id,
+      summary: "Fix a typo",
+      ...overrides,
+    });
+    return { document, author, request };
+  }
+
+  it("needs the service scope", async () => {
+    const ctx = await setup();
+    const { request } = await build(ctx);
+    const apiKey = await buildApiKey({
+      userId: ctx.admin.id,
+      scope: ["/api/verifications.serviceInfo"],
+    });
+
+    const res = await server.post("/api/verifications.serviceChangeRequest", {
+      body: { changeRequestId: request.id, event: "changeRequests.create" },
+      headers: { authorization: `Bearer ${apiKey.value}` },
+    });
+    expect(res.status).toEqual(403);
+  });
+
+  it("returns owners for create", async () => {
+    const ctx = await setup();
+    const { request, document, author } = await build(ctx);
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      { body: { changeRequestId: request.id, event: "changeRequests.create" } }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.id).toEqual(request.id);
+    expect(body.data.event).toEqual("changeRequests.create");
+    expect(body.data.documentId).toEqual(document.id);
+    expect(body.data.documentTitle).toEqual(document.title);
+    expect(body.data.url).toEqual(`${env.URL}/change-requests/${request.id}`);
+    expect(body.data.summary).toEqual("Fix a typo");
+    expect(body.data.authorName).toEqual(author.name);
+    expect(body.data.recipients).toEqual([
+      { name: ctx.owner.name, email: ctx.owner.email },
+    ]);
+  });
+
+  it("returns no owners for an unowned document", async () => {
+    const ctx = await setup();
+    const { document } = await buildVerified(ctx, 1, { ownerUserId: null });
+    const request = await buildChangeRequest({
+      teamId: ctx.team.id,
+      documentId: document.id,
+    });
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      { body: { changeRequestId: request.id, event: "changeRequests.create" } }
+    );
+    expect((await res.json()).data.recipients).toEqual([]);
+  });
+
+  it("returns the author for reject, with the reason", async () => {
+    const ctx = await setup();
+    const { request, author } = await build(ctx, {
+      status: ChangeRequestStatus.Rejected,
+      rejectReason: "Not now",
+      statusChangedAt: new Date(),
+    });
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      { body: { changeRequestId: request.id, event: "changeRequests.reject" } }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.rejectReason).toEqual("Not now");
+    expect(body.data.status).toEqual("rejected");
+    expect(body.data.statusChangedAt).toBeTruthy();
+    expect(body.data.recipients).toEqual([
+      { name: author.name, email: author.email },
+    ]);
+  });
+
+  it("returns the owners for withdraw", async () => {
+    const ctx = await setup();
+    const { request } = await build(ctx, {
+      status: ChangeRequestStatus.Withdrawn,
+    });
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      {
+        body: { changeRequestId: request.id, event: "changeRequests.withdraw" },
+      }
+    );
+    expect((await res.json()).data.recipients).toEqual([
+      { name: ctx.owner.name, email: ctx.owner.email },
+    ]);
+  });
+
+  it("serviceChangeRequest for comment leaves out the commenter", async () => {
+    const ctx = await setup();
+    const { request, author } = await build(ctx);
+    const comment = await buildChangeRequestComment({
+      changeRequestId: request.id,
+      teamId: ctx.team.id,
+      userId: ctx.owner.id,
+      text: "Looks fine",
+    });
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      {
+        body: {
+          changeRequestId: request.id,
+          event: "changeRequests.comment",
+          commentId: comment.id,
+        },
+      }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.comment).toEqual({
+      text: "Looks fine",
+      authorName: ctx.owner.name,
+    });
+    expect(body.data.recipients).toEqual([
+      { name: author.name, email: author.email },
+    ]);
+  });
+
+  it("returns no recipients for a service author's accept", async () => {
+    const ctx = await setup();
+    const { document } = await buildVerified(ctx, 1);
+    const request = await buildChangeRequest({
+      teamId: ctx.team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "outline-kms",
+      createdById: ctx.admin.id,
+      status: ChangeRequestStatus.Accepted,
+    });
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      { body: { changeRequestId: request.id, event: "changeRequests.accept" } }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.authorName).toEqual("outline-kms");
+    expect(body.data.recipients).toEqual([]);
+  });
+
+  it("returns 404 for an ineligible document", async () => {
+    const ctx = await setup();
+    const { request, document } = await build(ctx);
+    await document.update({ archivedAt: new Date() });
+
+    const res = await servicePost(
+      "/api/verifications.serviceChangeRequest",
+      ctx.admin,
+      { body: { changeRequestId: request.id, event: "changeRequests.create" } }
+    );
+    expect(res.status).toEqual(404);
   });
 });

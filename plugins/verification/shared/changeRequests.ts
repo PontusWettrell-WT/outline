@@ -1,5 +1,5 @@
 import type { ProsemirrorData } from "@shared/types";
-import type { VerificationPersonRef } from "./types";
+import type { VerificationPersonRef, VerificationServiceOwner } from "./types";
 
 /** The lifecycle status of a change request. */
 export enum ChangeRequestStatus {
@@ -78,3 +78,21 @@ export type ChangeRequestEventName =
   | "changeRequests.needs_rebase"
   | "changeRequests.withdraw"
   | "changeRequests.comment";
+
+/** A change request event and the people to email about it, for outline-kms. */
+export interface ChangeRequestServiceItem {
+  id: string;
+  event: ChangeRequestEventName;
+  documentId: string;
+  documentTitle: string;
+  /** The page of the request. */
+  url: string;
+  summary: string | null;
+  status: ChangeRequestStatus;
+  authorName: string;
+  rejectReason: string | null;
+  /** The comment the event is about, only for `changeRequests.comment`. */
+  comment: { text: string; authorName: string } | null;
+  statusChangedAt: string | null;
+  recipients: VerificationServiceOwner[];
+}
