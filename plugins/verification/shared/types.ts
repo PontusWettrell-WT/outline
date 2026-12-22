@@ -117,6 +117,8 @@ export enum ChangeRequestAttentionKind {
   Review = "review",
   /** The user's own request, which the document's changes made stale. */
   NeedsUpdate = "needs_update",
+  /** The user's own open request, waiting for the owner's review. */
+  Waiting = "waiting",
 }
 
 /** A change request that needs the current user's attention. */
@@ -128,7 +130,7 @@ export interface MyChangeRequestItem {
   summary: string | null;
   authorName: string;
   kind: ChangeRequestAttentionKind;
-  /** When it was submitted (review) or became stale (needs_update). */
+  /** When it was submitted (review, waiting) or became stale (needs_update). */
   at: string;
 }
 
@@ -137,6 +139,8 @@ export interface MyDocumentsResponse {
   attention: MyDocumentItem[];
   documents: MyDocumentItem[];
   changeRequests: MyChangeRequestItem[];
+  /** The user's own open requests, waiting for review, newest first. */
+  myChangeRequests: MyChangeRequestItem[];
 }
 
 /** A document with no owner, as returned by `verifications.unowned`. */

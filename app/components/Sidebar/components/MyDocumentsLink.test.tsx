@@ -50,7 +50,7 @@ async function renderLink(
   changeRequests: MyChangeRequestItem[]
 ) {
   useMyDocumentsMock.mockReturnValue({
-    data: { attention, documents: [], changeRequests },
+    data: { attention, documents: [], changeRequests, myChangeRequests: [] },
     error: false,
     refresh: vi.fn(),
   });

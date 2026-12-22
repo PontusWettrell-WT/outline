@@ -18,6 +18,7 @@ function makeResponse(count: number): MyDocumentsResponse {
     })) as unknown as MyDocumentsResponse["attention"],
     documents: [],
     changeRequests: [],
+    myChangeRequests: [],
   };
 }
 

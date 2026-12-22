@@ -122,13 +122,15 @@ const unverified = makeItem({
 
 function setup(
   data:
-    | (Omit<MyDocumentsResponse, "changeRequests"> &
-        Partial<Pick<MyDocumentsResponse, "changeRequests">>)
+    | (Omit<MyDocumentsResponse, "changeRequests" | "myChangeRequests"> &
+        Partial<
+          Pick<MyDocumentsResponse, "changeRequests" | "myChangeRequests">
+        >)
     | undefined,
   opts: { admin?: boolean; error?: boolean } = {}
 ) {
   useMyDocumentsMock.mockReturnValue({
-    data: data && { changeRequests: [], ...data },
+    data: data && { changeRequests: [], myChangeRequests: [], ...data },
     error: opts.error ?? false,
     refresh,
   });
@@ -241,6 +243,45 @@ describe("MyDocuments", () => {
     expect(container.textContent).not.toContain(
       "Nothing needs your attention."
     );
+    await unmount();
+  });
+
+  it("lists the user's own change requests with a View button", async () => {
+    const myChangeRequests: MyChangeRequestItem[] = [
+      {
+        changeRequestId: "cr3",
+        documentId: "d7",
+        documentTitle: "Runbook",
+        collectionName: "Ops",
+        summary: "Add rollback step",
+        authorName: "Me",
+        kind: ChangeRequestAttentionKind.Waiting,
+        at: "2027-01-01T00:00:00.000Z",
+      },
+    ];
+    setup({ attention: [], documents: [], myChangeRequests });
+    const { container, unmount } = await renderPage();
+
+    expect(container.textContent).toContain("Your change requests");
+    expect(container.textContent).toContain("Nothing needs your attention.");
+    const rows = Array.from(container.querySelectorAll("li"));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("Runbook");
+    expect(rows[0].textContent).toContain("Waiting for review");
+    expect(rows[0].textContent).toContain("· Add rollback step");
+    const view = rows[0].querySelector(
+      'a[aria-label="View your change request to Runbook"]'
+    );
+    expect(view?.textContent).toBe("View");
+    expect(view?.getAttribute("href")).toBe("/change-requests/cr3");
+    await unmount();
+  });
+
+  it("hides the own change requests section when there are none", async () => {
+    setup({ attention: [], documents: [] });
+    const { container, unmount } = await renderPage();
+
+    expect(container.textContent).not.toContain("Your change requests");
     await unmount();
   });
 

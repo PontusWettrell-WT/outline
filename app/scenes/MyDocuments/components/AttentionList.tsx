@@ -68,6 +68,28 @@ export function AttentionList({
   );
 }
 
+/**
+ * The "Your change requests" list: the user's own open requests, waiting
+ * for review.
+ *
+ * @param props the component props.
+ * @param props.changeRequests the user's waiting requests, in display order.
+ * @returns the list.
+ */
+export function YourChangeRequests({
+  changeRequests,
+}: {
+  changeRequests: MyChangeRequestItem[];
+}) {
+  return (
+    <List>
+      {changeRequests.map((item) => (
+        <ChangeRequestRow key={item.changeRequestId} item={item} />
+      ))}
+    </List>
+  );
+}
+
 const ChangeRequestRow = React.memo(function ChangeRequestRow({
   item,
 }: {
@@ -75,6 +97,7 @@ const ChangeRequestRow = React.memo(function ChangeRequestRow({
 }) {
   const { t } = useTranslation();
   const needsUpdate = item.kind === ChangeRequestAttentionKind.NeedsUpdate;
+  const waiting = item.kind === ChangeRequestAttentionKind.Waiting;
 
   return (
     <Row>
@@ -86,9 +109,11 @@ const ChangeRequestRow = React.memo(function ChangeRequestRow({
           {item.collectionName}
         </Text>
         <Text as="p" type="secondary" size="small">
-          {needsUpdate
-            ? t("Change request needs an update")
-            : t("Review change request")}
+          {waiting
+            ? t("Waiting for review")
+            : needsUpdate
+              ? t("Change request needs an update")
+              : t("Review change request")}
           {item.summary ? ` · ${item.summary}` : ""}
         </Text>
       </Main>
@@ -96,17 +121,21 @@ const ChangeRequestRow = React.memo(function ChangeRequestRow({
         as={Link}
         to={changeRequestPath(item.changeRequestId)}
         aria-label={
-          needsUpdate
-            ? t("Update the change request to {{ title }}", {
+          waiting
+            ? t("View your change request to {{ title }}", {
                 title: item.documentTitle,
               })
-            : t("Review the change request to {{ title }}", {
-                title: item.documentTitle,
-              })
+            : needsUpdate
+              ? t("Update the change request to {{ title }}", {
+                  title: item.documentTitle,
+                })
+              : t("Review the change request to {{ title }}", {
+                  title: item.documentTitle,
+                })
         }
-        neutral={needsUpdate}
+        neutral={needsUpdate || waiting}
       >
-        {needsUpdate ? t("Update") : t("Review")}
+        {waiting ? t("View") : needsUpdate ? t("Update") : t("Review")}
       </Button>
     </Row>
   );

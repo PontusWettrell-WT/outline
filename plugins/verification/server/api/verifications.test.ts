@@ -1400,6 +1400,69 @@ describe("#verifications.mine", () => {
       });
     });
 
+    it("lists the caller's open requests as their own, newest first", async () => {
+      const { team, collection, document } = await setup();
+      const user = await buildUser({ teamId: team.id });
+      const other = await buildUser({ teamId: team.id });
+      const older = await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.Open,
+        summary: "Older",
+        submittedAt: new Date("2026-03-01T10:00:00Z"),
+      });
+      const newer = await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.Open,
+        submittedAt: new Date("2026-03-02T10:00:00Z"),
+      });
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: document.id,
+        authorUserId: other.id,
+        status: ChangeRequestStatus.Open,
+        submittedAt: new Date(),
+      });
+      for (const status of [
+        ChangeRequestStatus.Draft,
+        ChangeRequestStatus.NeedsRebase,
+        ChangeRequestStatus.Accepted,
+        ChangeRequestStatus.Rejected,
+        ChangeRequestStatus.Withdrawn,
+      ]) {
+        await buildChangeRequest({
+          teamId: team.id,
+          documentId: document.id,
+          authorUserId: user.id,
+          status,
+          submittedAt: new Date(),
+          statusChangedAt: new Date(),
+        });
+      }
+
+      const res = await server.post("/api/verifications.mine", user, {
+        body: {},
+      });
+      const body = await res.json();
+
+      expect(res.status).toEqual(200);
+      const items: MyChangeRequestItem[] = body.data.myChangeRequests;
+      expect(items.map((i) => i.changeRequestId)).toEqual([newer.id, older.id]);
+      expect(items[1]).toEqual({
+        changeRequestId: older.id,
+        documentId: document.id,
+        documentTitle: document.title,
+        collectionName: collection.name,
+        summary: "Older",
+        authorName: user.name,
+        kind: ChangeRequestAttentionKind.Waiting,
+        at: "2026-03-01T10:00:00.000Z",
+      });
+    });
+
     it("leaves out requests on documents that became ineligible", async () => {
       const { team, creator, collection } = await setup();
       const user = await buildUser({ teamId: team.id });
@@ -1442,6 +1505,14 @@ describe("#verifications.mine", () => {
         statusChangedAt: new Date(),
       });
 
+      await buildChangeRequest({
+        teamId: team.id,
+        documentId: hidden.id,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.Open,
+        submittedAt: new Date(),
+      });
+
       const res = await server.post("/api/verifications.mine", user, {
         body: {},
       });
@@ -1449,6 +1520,7 @@ describe("#verifications.mine", () => {
 
       expect(res.status).toEqual(200);
       expect(body.data.changeRequests).toEqual([]);
+      expect(body.data.myChangeRequests).toEqual([]);
     });
   });
 });

@@ -181,14 +181,16 @@ router.post(
           a.documentId.localeCompare(b.documentId)
       );
 
+    const { changeRequests, myChangeRequests } = await findMyChangeRequests(
+      user,
+      verifications.map((v) => v.document),
+      collectionIds
+    );
     const data: MyDocumentsResponse = {
       attention: sortAttention(documents),
       documents,
-      changeRequests: await findMyChangeRequests(
-        user,
-        verifications.map((v) => v.document),
-        collectionIds
-      ),
+      changeRequests,
+      myChangeRequests,
     };
     ctx.body = { data };
   }
@@ -479,23 +481,28 @@ router.post(
 );
 
 /**
- * Finds the change requests that need the user's attention: Open requests
- * written by others on the documents the user owns, oldest first, and the
- * user's own requests that went stale, most recently stale first.
+ * Finds the change requests for the user's My documents page. Those that
+ * need the user's attention are Open requests written by others on the
+ * documents the user owns, oldest first, and the user's own requests that
+ * went stale, most recently stale first. The user's own Open requests,
+ * waiting for review, are listed apart, newest first.
  *
  * @param user the user the requests are listed for.
  * @param ownedDocuments the user's eligible, readable owned documents, with
  * their collection loaded.
  * @param collectionIds the ids of the collections the user can read.
- * @returns the change request items.
+ * @returns the items that need attention, and the user's waiting requests.
  */
 async function findMyChangeRequests(
   user: User,
   ownedDocuments: Document[],
   collectionIds: string[]
-): Promise<MyChangeRequestItem[]> {
+): Promise<{
+  changeRequests: MyChangeRequestItem[];
+  myChangeRequests: MyChangeRequestItem[];
+}> {
   const ownedById = new Map(ownedDocuments.map((d) => [d.id, d]));
-  const [toReview, toUpdate] = await Promise.all([
+  const [toReview, toUpdate, waiting] = await Promise.all([
     ownedById.size
       ? ChangeRequest.findAll({
           where: {
@@ -529,6 +536,21 @@ async function findMyChangeRequests(
         ["id", "ASC"],
       ],
     }),
+    ChangeRequest.findAll({
+      where: {
+        teamId: user.teamId,
+        authorUserId: user.id,
+        status: ChangeRequestStatus.Open,
+      },
+      include: [
+        eligibleDocumentInclude(collectionIds, true),
+        { model: User.unscoped(), as: "authorUser" },
+      ],
+      order: [
+        ["submittedAt", "DESC"],
+        ["id", "ASC"],
+      ],
+    }),
   ]);
 
   const item = (
@@ -547,7 +569,7 @@ async function findMyChangeRequests(
     at: (at ?? request.createdAt).toISOString(),
   });
 
-  return [
+  const changeRequests = [
     ...toReview.map((request) =>
       item(
         request,
@@ -565,6 +587,16 @@ async function findMyChangeRequests(
       )
     ),
   ];
+  const myChangeRequests = waiting.map((request) =>
+    item(
+      request,
+      request.document,
+      ChangeRequestAttentionKind.Waiting,
+      request.submittedAt
+    )
+  );
+
+  return { changeRequests, myChangeRequests };
 }
 
 /**

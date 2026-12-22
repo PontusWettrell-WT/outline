@@ -12,7 +12,7 @@ import Text from "~/components/Text";
 import { useMyDocuments } from "~/components/Verification/useMyDocuments";
 import useCurrentUser from "~/hooks/useCurrentUser";
 import { client } from "~/utils/ApiClient";
-import { AttentionList } from "./components/AttentionList";
+import { AttentionList, YourChangeRequests } from "./components/AttentionList";
 import { MyDocumentsTable } from "./components/MyDocumentsTable";
 import { UnownedDocuments } from "./components/UnownedDocuments";
 
@@ -85,6 +85,12 @@ function MyDocuments() {
             verifyingId={verifyingId}
             onVerify={handleVerify}
           />
+          {data.myChangeRequests.length ? (
+            <>
+              <Subheading>{t("Your change requests")}</Subheading>
+              <YourChangeRequests changeRequests={data.myChangeRequests} />
+            </>
+          ) : null}
           <Subheading>{t("All my documents")}</Subheading>
           <MyDocumentsTable items={data.documents} />
         </>
