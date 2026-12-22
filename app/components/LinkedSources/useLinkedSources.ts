@@ -76,17 +76,17 @@ export function useLinkedSources(target: Target) {
 }
 
 /**
- * Searches the cached public Slack channels. Failures (for example a guest
- * being refused) leave the result empty.
+ * Searches the cached public Slack channels.
  *
  * @param query the text to search for, empty for the first channels.
  * @param enabled whether to search at all.
- * @returns the matching channels (undefined until loaded).
+ * @returns `loaded` is false until the lookup answered, `failed` is true when
+ * it errored, otherwise `items` holds the matches.
  */
 export function useSlackChannels(query: string, enabled: boolean) {
   const [state, setState] = React.useState<{
     query: string;
-    items: SlackChannelItem[];
+    items: SlackChannelItem[] | undefined;
   }>();
 
   React.useEffect(() => {
@@ -106,7 +106,7 @@ export function useSlackChannels(query: string, enabled: boolean) {
       })
       .catch(() => {
         if (!cancelled) {
-          setState({ query, items: [] });
+          setState({ query, items: undefined });
         }
       });
     return () => {
@@ -114,5 +114,10 @@ export function useSlackChannels(query: string, enabled: boolean) {
     };
   }, [query, enabled]);
 
-  return state?.query === query ? state.items : undefined;
+  const answered = enabled && state?.query === query;
+  return {
+    loaded: answered,
+    failed: answered && state?.items === undefined,
+    items: (answered ? state?.items : undefined) ?? [],
+  };
 }

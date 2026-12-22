@@ -29,14 +29,18 @@ const launch = { channelId: "C2", name: "launch", source: "document" };
 type Routes = {
   list?: unknown[];
   channels?: unknown[];
+  channelsFail?: boolean;
 };
 
-function mockRoutes({ list = [], channels = [] }: Routes) {
+function mockRoutes({ list = [], channels = [], channelsFail }: Routes) {
   postMock.mockImplementation((async (path: string) => {
     if (path === "/linkedSources.list") {
       return { data: list };
     }
     if (path === "/slackChannels.list") {
+      if (channelsFail) {
+        throw new Error("boom");
+      }
       return { data: channels };
     }
     return { data: list };
@@ -194,6 +198,32 @@ describe("LinkedSourcesPanel", () => {
     });
     expect(container.textContent).not.toContain("isn't connected");
     expect(container.textContent).toContain("No linked sources yet");
+    await unmount();
+  });
+
+  it("never looks up channels for a read-only viewer of an empty page", async () => {
+    mockRoutes({ list: [], channels: [] });
+    const { container, unmount } = await renderPanel({
+      documentId: "doc-1",
+      canEdit: false,
+    });
+    expect(postMock).not.toHaveBeenCalledWith(
+      "/slackChannels.list",
+      expect.anything()
+    );
+    expect(container.textContent).toContain("No linked sources yet");
+    expect(container.textContent).not.toContain("isn't connected");
+    await unmount();
+  });
+
+  it("shows an error instead of not-connected when the lookup fails", async () => {
+    mockRoutes({ list: [], channelsFail: true });
+    const { container, unmount } = await renderPanel({
+      collectionId: "col-1",
+      canEdit: true,
+    });
+    expect(container.textContent).toContain("Couldn't load Slack channels.");
+    expect(container.textContent).not.toContain("isn't connected");
     await unmount();
   });
 });

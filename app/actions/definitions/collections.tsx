@@ -29,10 +29,10 @@ import { CollectionNew } from "~/components/Collection/CollectionNew";
 import CollectionDeleteDialog from "~/components/CollectionDeleteDialog";
 import CollectionDuplicateDialog from "~/components/CollectionDuplicateDialog";
 import ConfirmationDialog from "~/components/ConfirmationDialog";
-import { LinkedSourcesPanel } from "~/components/LinkedSources/LinkedSourcesPanel";
 import { DialogTitle } from "~/components/DialogTitle";
 import DynamicCollectionIcon from "~/components/Icons/CollectionIcon";
 import { ImportDocumentDialog } from "~/components/ImportDocumentDialog";
+import { LinkedSourcesPanel } from "~/components/LinkedSources/LinkedSourcesPanel";
 import { getHeaderExpandedKey } from "~/components/Sidebar/components/Header";
 import {
   createAction,
@@ -314,7 +314,7 @@ export const openCollectionLinkedSources = createAction({
       return false;
     }
 
-    return stores.policies.abilities(collection.id).readDocument;
+    return stores.policies.abilities(collection.id).update;
   },
   perform: ({ getActiveModel, stores, t }) => {
     const collection = getActiveModel(Collection);
@@ -324,12 +324,7 @@ export const openCollectionLinkedSources = createAction({
 
     stores.dialogs.openModal({
       title: <DialogTitle title={t("Linked sources")} model={collection} />,
-      content: (
-        <LinkedSourcesPanel
-          collectionId={collection.id}
-          canEdit={!!stores.policies.abilities(collection.id).update}
-        />
-      ),
+      content: <LinkedSourcesPanel collectionId={collection.id} canEdit />,
     });
   },
 });

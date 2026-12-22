@@ -33,17 +33,24 @@ export function LinkedSourcesPanel({
   );
   const [query, setQuery] = React.useState("");
   const isEmpty = channels?.length === 0;
-  const available = useSlackChannels(query, canEdit || isEmpty);
+  const lookup = useSlackChannels(query, canEdit);
 
   if (!channels) {
     return error ? <ErrorText role="alert">{error}</ErrorText> : null;
   }
 
   const linked = new Set(channels.map((channel) => channel.channelId));
-  const results = (available ?? []).filter(
+  const results = lookup.items.filter(
     (channel) => !linked.has(channel.channelId)
   );
-  const notConnected = isEmpty && !query && available?.length === 0;
+  const lookupFailed = canEdit && lookup.failed;
+  const notConnected =
+    canEdit &&
+    isEmpty &&
+    !query &&
+    lookup.loaded &&
+    !lookup.failed &&
+    lookup.items.length === 0;
 
   return (
     <Panel>
@@ -52,7 +59,9 @@ export function LinkedSourcesPanel({
           {t("Slack isn't connected yet. Ask an admin to set it up.")}
         </Note>
       ) : isEmpty ? (
-        <Note>{t("No linked sources yet")}</Note>
+        canEdit && !lookup.loaded ? null : (
+          <Note>{t("No linked sources yet")}</Note>
+        )
       ) : (
         <Chips>
           {channels.map((channel) => {
@@ -110,6 +119,9 @@ export function LinkedSourcesPanel({
             ))}
           </Results>
         </>
+      ) : null}
+      {lookupFailed ? (
+        <ErrorText role="alert">{t("Couldn't load Slack channels.")}</ErrorText>
       ) : null}
       {error ? <ErrorText role="alert">{error}</ErrorText> : null}
     </Panel>
