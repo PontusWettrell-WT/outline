@@ -168,3 +168,15 @@ export interface VerificationCoverage {
   /** The full number of not-verified pages, may exceed notVerified.length. */
   notVerifiedCount: number;
 }
+
+/** The kind of external source a document or collection can be linked to. */
+export enum LinkedSourceKind {
+  SlackChannel = "slack_channel",
+}
+
+/** A channel that applies to a document, directly or through its collection. */
+export interface EffectiveChannel {
+  channelId: string;
+  name: string;
+  source: "collection" | "document";
+}

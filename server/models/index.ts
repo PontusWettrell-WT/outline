@@ -54,6 +54,12 @@ export { default as ChangeRequest } from "./ChangeRequest";
 
 export { default as ChangeRequestComment } from "./ChangeRequestComment";
 
+export { default as LinkedSource } from "./LinkedSource";
+
+export { default as SlackChannel } from "./SlackChannel";
+
+export { default as DriftCheck } from "./DriftCheck";
+
 export { default as Reaction } from "./Reaction";
 
 export { default as Revision } from "./Revision";

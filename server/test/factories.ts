@@ -5,6 +5,7 @@ import type { InferCreationAttributes } from "sequelize";
 import type { DeepPartial } from "utility-types";
 import { randomUUID } from "node:crypto";
 import { ChangeRequestStatus } from "plugins/verification/shared/changeRequests";
+import { LinkedSourceKind } from "plugins/verification/shared/types";
 import { VerificationRules } from "plugins/verification/server/VerificationRules";
 import { randomString } from "@shared/random";
 import { Hour } from "@shared/utils/time";
@@ -49,6 +50,8 @@ import {
   DocumentVerification,
   ChangeRequest,
   ChangeRequestComment,
+  LinkedSource,
+  SlackChannel,
   Comment,
   Import,
   OAuthAuthorizationCode,
@@ -883,6 +886,54 @@ export async function buildDocumentVerification(
   }
 
   return DocumentVerification.create(overrides);
+}
+
+export async function buildLinkedSource(
+  overrides: Partial<LinkedSource> = {}
+): Promise<LinkedSource> {
+  if (!overrides.teamId) {
+    const team = await buildTeam();
+    overrides.teamId = team.id;
+  }
+
+  if (!overrides.createdById) {
+    const user = await buildUser({ teamId: overrides.teamId });
+    overrides.createdById = user.id;
+  }
+
+  if (!overrides.collectionId && !overrides.documentId) {
+    const collection = await buildCollection({
+      teamId: overrides.teamId,
+      userId: overrides.createdById,
+    });
+    overrides.collectionId = collection.id;
+  }
+
+  const count = await LinkedSource.count();
+  return LinkedSource.create({
+    kind: LinkedSourceKind.SlackChannel,
+    externalId: `C${count}${Date.now().toString(36).toUpperCase()}`,
+    name: `channel-${count}`,
+    excluded: false,
+    ...overrides,
+  });
+}
+
+export async function buildSlackChannel(
+  overrides: Partial<SlackChannel> = {}
+): Promise<SlackChannel> {
+  if (!overrides.teamId) {
+    const team = await buildTeam();
+    overrides.teamId = team.id;
+  }
+
+  const count = await SlackChannel.count();
+  return SlackChannel.create({
+    channelId: `C${count}${Date.now().toString(36).toUpperCase()}`,
+    name: `channel-${count}`,
+    syncedAt: new Date(),
+    ...overrides,
+  });
 }
 
 export async function buildChangeRequest(
