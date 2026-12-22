@@ -180,3 +180,9 @@ export interface EffectiveChannel {
   name: string;
   source: "collection" | "document";
 }
+
+/** A cached public Slack channel offered in the channel picker. */
+export interface SlackChannelItem {
+  channelId: string;
+  name: string;
+}

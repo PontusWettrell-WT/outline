@@ -1,6 +1,7 @@
 import { PluginManager, Hook } from "@server/utils/PluginManager";
 import config from "../plugin.json";
 import changeRequests from "./api/changeRequests";
+import linkedSources from "./api/linkedSources";
 import verifications from "./api/verifications";
 import "./policies";
 import { ChangeRequestProcessor } from "./processors/ChangeRequestProcessor";
@@ -16,6 +17,11 @@ PluginManager.add([
     ...config,
     type: Hook.API,
     value: changeRequests,
+  },
+  {
+    ...config,
+    type: Hook.API,
+    value: linkedSources,
   },
   {
     type: Hook.Processor,
