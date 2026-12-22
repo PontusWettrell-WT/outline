@@ -1,0 +1,207 @@
+import { CloseIcon } from "outline-icons";
+import * as React from "react";
+import { useTranslation } from "react-i18next";
+import styled from "styled-components";
+import { s } from "@shared/styles";
+import { useLinkedSources, useSlackChannels } from "./useLinkedSources";
+
+interface Props {
+  /** The collection whose linked channels to show. */
+  collectionId?: string;
+  /** The document whose linked channels to show. */
+  documentId?: string;
+  /** Whether the user can link and unlink channels. */
+  canEdit: boolean;
+}
+
+/**
+ * The Slack channels a collection or document is checked against, as chips.
+ * People who can edit also get a search to link more channels and a button to
+ * remove each one.
+ *
+ * @param props the component props.
+ * @returns the panel.
+ */
+export function LinkedSourcesPanel({
+  collectionId,
+  documentId,
+  canEdit,
+}: Props) {
+  const { t } = useTranslation();
+  const { channels, error, saving, add, remove } = useLinkedSources(
+    collectionId ? { collectionId } : { documentId: documentId ?? "" }
+  );
+  const [query, setQuery] = React.useState("");
+  const isEmpty = channels?.length === 0;
+  const available = useSlackChannels(query, canEdit || isEmpty);
+
+  if (!channels) {
+    return error ? <ErrorText role="alert">{error}</ErrorText> : null;
+  }
+
+  const linked = new Set(channels.map((channel) => channel.channelId));
+  const results = (available ?? []).filter(
+    (channel) => !linked.has(channel.channelId)
+  );
+  const notConnected = isEmpty && !query && available?.length === 0;
+
+  return (
+    <Panel>
+      {notConnected ? (
+        <Note>
+          {t("Slack isn't connected yet. Ask an admin to set it up.")}
+        </Note>
+      ) : isEmpty ? (
+        <Note>{t("No linked sources yet")}</Note>
+      ) : (
+        <Chips>
+          {channels.map((channel) => {
+            const inherited = !!documentId && channel.source === "collection";
+            return (
+              <Chip key={channel.channelId}>
+                <span>#{channel.name}</span>
+                {documentId ? (
+                  <Origin>
+                    {inherited ? t("from collection") : t("on this page")}
+                  </Origin>
+                ) : null}
+                {canEdit ? (
+                  <RemoveButton
+                    type="button"
+                    disabled={saving}
+                    aria-label={
+                      inherited
+                        ? t("Don't check this page against #{{ name }}", {
+                            name: channel.name,
+                          })
+                        : t("Remove #{{ name }}", { name: channel.name })
+                    }
+                    onClick={() => remove(channel.channelId)}
+                  >
+                    <CloseIcon size={16} />
+                  </RemoveButton>
+                ) : null}
+              </Chip>
+            );
+          })}
+        </Chips>
+      )}
+
+      {canEdit && !notConnected ? (
+        <>
+          <Search
+            type="search"
+            value={query}
+            placeholder={t("Search Slack channels…")}
+            aria-label={t("Search Slack channels")}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <Results>
+            {results.map((channel) => (
+              <li key={channel.channelId}>
+                <ResultButton
+                  type="button"
+                  disabled={saving}
+                  onClick={() => add(channel.channelId)}
+                >
+                  #{channel.name}
+                </ResultButton>
+              </li>
+            ))}
+          </Results>
+        </>
+      ) : null}
+      {error ? <ErrorText role="alert">{error}</ErrorText> : null}
+    </Panel>
+  );
+}
+
+const Panel = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 280px;
+`;
+
+const Note = styled.div`
+  font-size: 14px;
+  color: ${s("textSecondary")};
+`;
+
+const Chips = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+`;
+
+const Chip = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 14px;
+  background: ${s("backgroundSecondary")};
+  font-size: 14px;
+`;
+
+const Origin = styled.span`
+  font-size: 12px;
+  color: ${s("textTertiary")};
+`;
+
+const RemoveButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  padding: 2px;
+  border-radius: 50%;
+  background: none;
+  color: ${s("textSecondary")};
+  cursor: var(--pointer);
+
+  &:hover {
+    background: ${s("divider")};
+  }
+`;
+
+const Search = styled.input`
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid ${s("inputBorder")};
+  border-radius: 6px;
+  background: ${s("background")};
+  color: ${s("text")};
+  font: inherit;
+  font-size: 14px;
+`;
+
+const Results = styled.ul`
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 200px;
+  overflow-y: auto;
+`;
+
+const ResultButton = styled.button`
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: var(--pointer);
+
+  &:hover {
+    background: ${s("backgroundSecondary")};
+  }
+`;
+
+const ErrorText = styled.div`
+  font-size: 13px;
+  color: ${s("danger")};
+`;

@@ -18,6 +18,7 @@ import {
   exportCollection,
   importDocument,
   openCollectionInSplit,
+  openCollectionLinkedSources,
   sortCollection,
 } from "~/actions/definitions/collections";
 import { renameActionFactory } from "~/actions/definitions/common";
@@ -55,6 +56,7 @@ export function useCollectionMenuAction({ collectionId, onRename }: Props) {
       exportCollection,
       archiveCollection,
       openCollectionInSplit,
+      openCollectionLinkedSources,
       searchInCollection,
       ActionSeparator,
       deleteCollection,

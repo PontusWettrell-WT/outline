@@ -7,6 +7,7 @@ import {
   EditIcon,
   ExportIcon,
   ImportIcon,
+  LinkIcon,
   SortManualIcon,
   NewDocumentIcon,
   PadlockIcon,
@@ -28,6 +29,7 @@ import { CollectionNew } from "~/components/Collection/CollectionNew";
 import CollectionDeleteDialog from "~/components/CollectionDeleteDialog";
 import CollectionDuplicateDialog from "~/components/CollectionDuplicateDialog";
 import ConfirmationDialog from "~/components/ConfirmationDialog";
+import { LinkedSourcesPanel } from "~/components/LinkedSources/LinkedSourcesPanel";
 import { DialogTitle } from "~/components/DialogTitle";
 import DynamicCollectionIcon from "~/components/Icons/CollectionIcon";
 import { ImportDocumentDialog } from "~/components/ImportDocumentDialog";
@@ -298,6 +300,37 @@ export const openCollectionInSplit = createAction({
     if (collection) {
       openRouteInSplit(history, collection.path);
     }
+  },
+});
+
+export const openCollectionLinkedSources = createAction({
+  name: ({ t }) => `${t("Linked sources")}…`,
+  analyticsName: "Open collection linked sources",
+  section: ActiveCollectionSection,
+  icon: <LinkIcon />,
+  visible: ({ getActiveModel, stores }) => {
+    const collection = getActiveModel(Collection);
+    if (!collection?.isActive || collection.isPersonal) {
+      return false;
+    }
+
+    return stores.policies.abilities(collection.id).readDocument;
+  },
+  perform: ({ getActiveModel, stores, t }) => {
+    const collection = getActiveModel(Collection);
+    if (!collection) {
+      return;
+    }
+
+    stores.dialogs.openModal({
+      title: <DialogTitle title={t("Linked sources")} model={collection} />,
+      content: (
+        <LinkedSourcesPanel
+          collectionId={collection.id}
+          canEdit={!!stores.policies.abilities(collection.id).update}
+        />
+      ),
+    });
   },
 });
 

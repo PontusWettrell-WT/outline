@@ -22,6 +22,7 @@ import {
   HistoryIcon,
   GraphIcon,
   HashtagIcon,
+  LinkIcon,
   UnpublishIcon,
   PublishIcon,
   CommentIcon,
@@ -62,6 +63,7 @@ import DocumentPermanentDelete from "~/scenes/DocumentPermanentDelete";
 import DocumentPublish from "~/scenes/DocumentPublish";
 import DeleteDocumentsInTrash from "~/scenes/Trash/components/DeleteDocumentsInTrash";
 import ConfirmationDialog from "~/components/ConfirmationDialog";
+import { LinkedSourcesPanel } from "~/components/LinkedSources/LinkedSourcesPanel";
 import { DialogTitle } from "~/components/DialogTitle";
 import { DocumentArchiveDialog } from "~/components/DocumentArchiveDialog";
 import DocumentCopy from "~/components/DocumentExplorer/DocumentCopy";
@@ -1773,6 +1775,42 @@ export const openDocumentHistory = createInternalLinkAction({
       search,
       state: { sidebarContext },
     };
+  },
+});
+
+export const openDocumentLinkedSources = createAction({
+  name: ({ t }) => `${t("Linked sources")}…`,
+  analyticsName: "Open document linked sources",
+  section: ActiveDocumentSection,
+  icon: <LinkIcon />,
+  visible: ({ activeDocumentId, stores }) => {
+    const document = activeDocumentId
+      ? stores.documents.get(activeDocumentId)
+      : undefined;
+
+    return (
+      !!document &&
+      !document.isDeleted &&
+      stores.policies.abilities(document.id).read
+    );
+  },
+  perform: ({ activeDocumentId, stores, t }) => {
+    const document = activeDocumentId
+      ? stores.documents.get(activeDocumentId)
+      : undefined;
+    if (!document) {
+      return;
+    }
+
+    stores.dialogs.openModal({
+      title: <DialogTitle title={t("Linked sources")} model={document} />,
+      content: (
+        <LinkedSourcesPanel
+          documentId={document.id}
+          canEdit={!!stores.policies.abilities(document.id).update}
+        />
+      ),
+    });
   },
 });
 
