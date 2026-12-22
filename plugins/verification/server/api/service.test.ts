@@ -624,6 +624,51 @@ describe("drift reason text for a guest owner", () => {
   });
 });
 
+describe("drift reason text for a group owner", () => {
+  const text = "#ops: Pricing changed https://acme.slack.com/archives/C1/p1";
+
+  async function build(withGuest: boolean) {
+    const ctx = await setup();
+    const group = await buildGroup({ teamId: ctx.team.id });
+    await buildGroupUser({
+      teamId: ctx.team.id,
+      groupId: group.id,
+      userId: ctx.owner.id,
+    });
+    if (withGuest) {
+      const guest = await buildGuestUser({ teamId: ctx.team.id });
+      await buildGroupUser({
+        teamId: ctx.team.id,
+        groupId: group.id,
+        userId: guest.id,
+      });
+    }
+    const { document } = await buildVerified(ctx, 1, {
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Drift,
+      outdatedReasonText: text,
+      ownerUserId: null,
+      ownerGroupId: group.id,
+    });
+    const res = await servicePost("/api/verifications.serviceInfo", ctx.admin, {
+      body: { documentId: document.id },
+    });
+    return (await res.json()).data;
+  }
+
+  it("is null when a guest is a member of the owner group", async () => {
+    const data = await build(true);
+    expect(data.owners).toHaveLength(2);
+    expect(data.outdatedReason.text).toBeNull();
+  });
+
+  it("is kept when the owner group has only members", async () => {
+    const data = await build(false);
+    expect(data.outdatedReason.text).toEqual(text);
+  });
+});
+
 describe("#verifications.serviceChangeRequest", () => {
   async function build(
     ctx: Awaited<ReturnType<typeof setup>>,

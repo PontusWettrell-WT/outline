@@ -13,9 +13,9 @@ import type {
   MyDocumentItem,
 } from "../../../../plugins/verification/shared/types";
 import Button from "~/components/Button";
-import { DriftReason } from "~/components/Verification/DriftReason";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
+import { DriftReason } from "~/components/Verification/DriftReason";
 import { changeRequestPath } from "~/utils/routeHelpers";
 import { StatusPill } from "./StatusPill";
 

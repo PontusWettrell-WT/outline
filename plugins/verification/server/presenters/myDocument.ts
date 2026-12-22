@@ -5,8 +5,8 @@ import type {
 } from "@server/models";
 import { attentionFor } from "../../shared/attention";
 import type { MyDocumentItem, MyDocumentOwnership } from "../../shared/types";
-import { reasonTextFor } from "./verification";
 import { VerificationRules } from "../VerificationRules";
+import { reasonTextFor } from "./verification";
 
 /** Data loaded once for all documents, so presenting does not query. */
 export interface MyDocumentLookups {

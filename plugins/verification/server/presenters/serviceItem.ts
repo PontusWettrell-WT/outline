@@ -5,8 +5,8 @@ import type {
   VerificationServiceItem,
   VerificationServiceOwner,
 } from "../../shared/types";
-import { findUserRef, reasonTextFor } from "./verification";
 import { VerificationRules } from "../VerificationRules";
+import { findUserRef, reasonTextFor } from "./verification";
 
 /**
  * Presents a document and its verification state for outline-kms.
@@ -19,16 +19,13 @@ export async function presentServiceItem(
   verification: DocumentVerification,
   document: Document
 ): Promise<VerificationServiceItem> {
-  const [validUntil, owners, collection, outdatedBy, ownerUser] =
-    await Promise.all([
-      VerificationRules.validUntil(verification, document),
-      findOwners(verification),
-      document.collection ?? document.$get("collection"),
-      findUserRef(verification.outdatedById),
-      verification.ownerUserId
-        ? User.findByPk(verification.ownerUserId, { paranoid: false })
-        : null,
-    ]);
+  const [validUntil, ownerUsers, collection, outdatedBy] = await Promise.all([
+    VerificationRules.validUntil(verification, document),
+    findOwnerUsers(verification),
+    document.collection ?? document.$get("collection"),
+    findUserRef(verification.outdatedById),
+  ]);
+  const owners = toOwners(ownerUsers);
 
   return {
     documentId: document.id,
@@ -41,8 +38,12 @@ export async function presentServiceItem(
     outdatedReason: verification.outdatedReasonKind
       ? {
           kind: verification.outdatedReasonKind,
-          // A guest owner never receives the Slack text in the email.
-          text: reasonTextFor(verification, !!ownerUser?.isGuest),
+          // The email goes to every owner, so one guest recipient hides the
+          // Slack text for all.
+          text: reasonTextFor(
+            verification,
+            ownerUsers.some((u) => u.isGuest)
+          ),
           by: outdatedBy,
         }
       : null,
@@ -62,6 +63,12 @@ export async function presentServiceItem(
 export async function findOwners(
   verification: DocumentVerification
 ): Promise<VerificationServiceOwner[]> {
+  return toOwners(await findOwnerUsers(verification));
+}
+
+async function findOwnerUsers(
+  verification: DocumentVerification
+): Promise<User[]> {
   let userIds: string[] = [];
 
   if (verification.ownerUserId) {
@@ -81,6 +88,10 @@ export async function findOwners(
     where: { id: userIds, suspendedAt: null },
     order: [["name", "ASC"]],
   });
+  return users;
+}
+
+function toOwners(users: User[]): VerificationServiceOwner[] {
   return users.flatMap((u) =>
     u.email ? [{ name: u.name, email: u.email }] : []
   );
