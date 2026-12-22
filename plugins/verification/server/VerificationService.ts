@@ -168,16 +168,35 @@ export class VerificationService {
    * @param reasonKind why the document is Outdated.
    * @param reasonText an optional explanation.
    * @param actor the actor information.
+   * @param expectedHash when given, nothing changes unless the document is
+   * Verified and its stored content still has this hash.
    */
   static async markOutdated(
     verification: DocumentVerification,
     document: Document,
     reasonKind: OutdatedReasonKind.Expired | OutdatedReasonKind.Drift,
     reasonText: string | undefined,
-    actor: VerificationActor
+    actor: VerificationActor,
+    expectedHash?: string
   ): Promise<void> {
     if (verification.status === VerificationStatus.Outdated) {
       return;
+    }
+
+    // The caller judged a specific version of a Verified document. If it was
+    // edited or re-verified since, that judgement no longer applies. The
+    // content is read again under the lock to see the latest edit.
+    if (expectedHash) {
+      if (verification.status !== VerificationStatus.Verified) {
+        return;
+      }
+      const stored = await Document.findByPk(document.id, {
+        transaction: actor.transaction,
+        rejectOnEmpty: true,
+      });
+      if (VerificationRules.contentHash(stored) !== expectedHash) {
+        return;
+      }
     }
 
     // Check expiry again under the lock, the document may have been verified

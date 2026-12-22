@@ -190,6 +190,12 @@ export const VerificationsMarkOutdatedSchema = BaseSchema.extend({
 
       /** An optional explanation. */
       reasonText: z.string().trim().max(1000).optional(),
+
+      /**
+       * When given, the document is only marked if it is still Verified and
+       * its content hash is this one.
+       */
+      expectedHash: z.string().length(64).optional(),
     })
     .strict(),
 });
@@ -228,4 +234,60 @@ export const VerificationsCoverageSchema = BaseSchema.extend({
 
 export type VerificationsCoverageReq = z.infer<
   typeof VerificationsCoverageSchema
+>;
+
+export const VerificationsServiceSyncSlackChannelsSchema = BaseSchema.extend({
+  body: z.object({
+    /** The full list of public channels, replaces the cached list. */
+    channels: z
+      .array(
+        z.object({
+          channelId: z.string().min(1).max(100),
+          name: z.string().min(1).max(200),
+        })
+      )
+      .max(5000),
+  }),
+});
+
+export type VerificationsServiceSyncSlackChannelsReq = z.infer<
+  typeof VerificationsServiceSyncSlackChannelsSchema
+>;
+
+export const VerificationsServiceDriftDueSchema = BaseSchema.extend({
+  body: z.object({}),
+});
+
+export type VerificationsServiceDriftDueReq = z.infer<
+  typeof VerificationsServiceDriftDueSchema
+>;
+
+export const VerificationsServiceRecordDriftCheckSchema = BaseSchema.extend({
+  body: z.object({
+    /** The document that was checked. */
+    documentId: z.uuid(),
+
+    /** When the check ran. */
+    checkedAt: z.iso.datetime({ offset: true }),
+
+    /** The new cursor of each channel that was read. */
+    channelCursors: z.record(z.string(), z.string()),
+
+    /** The outcome of the check. */
+    result: z.enum(["no_conflict", "conflict"]),
+
+    /** The conflict found, for a conflict result. */
+    conflict: z
+      .object({
+        channelId: z.string(),
+        messageTs: z.string(),
+        permalink: z.string(),
+        explanation: z.string().max(2000),
+      })
+      .optional(),
+  }),
+});
+
+export type VerificationsServiceRecordDriftCheckReq = z.infer<
+  typeof VerificationsServiceRecordDriftCheckSchema
 >;

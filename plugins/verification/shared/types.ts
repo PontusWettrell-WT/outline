@@ -186,3 +186,18 @@ export interface SlackChannelItem {
   channelId: string;
   name: string;
 }
+
+/** A document due for a drift check, as served to the companion service. */
+export interface DriftDueItem {
+  documentId: string;
+  title: string;
+  /** The document as Markdown. */
+  text: string;
+  /** The hash to send back as `expectedHash` when marking Outdated. */
+  contentHash: string;
+  verifiedAt: string;
+  lastCheckedAt: string | null;
+  /** Per channel id, the Slack timestamp the next check reads from. */
+  channelCursors: Record<string, string>;
+  channels: { channelId: string; name: string }[];
+}

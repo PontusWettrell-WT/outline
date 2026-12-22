@@ -12,6 +12,8 @@ import {
   ChangeRequestComment,
   Document,
   DocumentVerification,
+  DriftCheck,
+  SlackChannel,
   User,
 } from "@server/models";
 import pagination, {
@@ -21,8 +23,12 @@ import { AuthenticationType } from "@server/types";
 import type { Context } from "@server/types";
 import {
   DefaultVerificationPeriodMonths,
+  LinkedSourceKind,
   VerificationStatus,
 } from "../../shared/types";
+import type { DriftDueItem } from "../../shared/types";
+import { effectiveChannelsFor } from "../linkedSources";
+import { presentDriftDueItem } from "../presenters/driftDueItem";
 import { eligibleDocumentInclude } from "../queries";
 import { presentChangeRequestServiceItem } from "../presenters/changeRequestServiceItem";
 import { presentServiceItem } from "../presenters/serviceItem";
@@ -38,7 +44,13 @@ const ServiceRoutes = [
   "verifications.serviceAdmins",
   "verifications.serviceChangeRequest",
   "verifications.markOutdated",
+  "verifications.serviceSyncSlackChannels",
+  "verifications.serviceDriftDue",
+  "verifications.serviceRecordDriftCheck",
 ];
+
+/** A document is due for a drift check this long after the last one. */
+const DriftCadenceHours = 47;
 
 const ServiceScopes = ServiceRoutes.map((route) => `/api/${route}`);
 
@@ -227,7 +239,8 @@ export function registerServiceRoutes(router: Router) {
     validate(T.VerificationsMarkOutdatedSchema),
     transaction(),
     async (ctx: Context<T.VerificationsMarkOutdatedReq>) => {
-      const { documentId, reasonKind, reasonText } = ctx.input.body;
+      const { documentId, reasonKind, reasonText, expectedHash } =
+        ctx.input.body;
       const { user } = ctx.auth;
 
       const document = await Document.findOne({
@@ -247,10 +260,200 @@ export function registerServiceRoutes(router: Router) {
         document,
         reasonKind,
         reasonText,
-        VerificationService.actorFromContext(ctx)
+        VerificationService.actorFromContext(ctx),
+        expectedHash
       );
 
       ctx.body = { data: await presentServiceItem(verification, document) };
+    }
+  );
+
+  router.post(
+    "verifications.serviceSyncSlackChannels",
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
+    validate(T.VerificationsServiceSyncSlackChannelsSchema),
+    transaction(),
+    async (ctx: Context<T.VerificationsServiceSyncSlackChannelsReq>) => {
+      const { channels } = ctx.input.body;
+      const { user } = ctx.auth;
+      const tx = ctx.transaction;
+      const teamId = user.teamId;
+      const syncedAt = new Date();
+
+      // The last entry wins if a channel is listed twice.
+      const unique = [
+        ...new Map(channels.map((c) => [c.channelId, c])).values(),
+      ];
+
+      const existing = await SlackChannel.findAll({
+        where: { teamId },
+        transaction: tx,
+      });
+      const known = new Map(existing.map((row) => [row.channelId, row]));
+      const listed = new Set(unique.map((c) => c.channelId));
+
+      await SlackChannel.destroy({
+        where: {
+          id: existing.filter((r) => !listed.has(r.channelId)).map((r) => r.id),
+        },
+        transaction: tx,
+      });
+      for (const channel of unique) {
+        const row = known.get(channel.channelId);
+        if (row) {
+          await row.update(
+            { name: channel.name, syncedAt },
+            { transaction: tx }
+          );
+        } else {
+          await SlackChannel.create(
+            {
+              teamId,
+              channelId: channel.channelId,
+              name: channel.name,
+              syncedAt,
+            },
+            { transaction: tx }
+          );
+        }
+      }
+
+      ctx.body = { data: { count: unique.length } };
+    }
+  );
+
+  router.post(
+    "verifications.serviceDriftDue",
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
+    pagination(),
+    validate(T.VerificationsServiceDriftDueSchema),
+    async (ctx: Context<T.VerificationsServiceDriftDueReq>) => {
+      const { user } = ctx.auth;
+
+      // Never checked, or last checked more than 47 hours ago: the 48 hour
+      // cadence minus an hour of slack.
+      const due = Sequelize.literal(`NOT EXISTS (
+        SELECT 1 FROM "drift_checks" dc
+        WHERE dc."documentId" = "document_verification"."documentId"
+        AND dc."lastCheckedAt" >= NOW() - interval '${DriftCadenceHours} hours'
+      )`);
+
+      // Pagination happens in SQL, so the SQL must already drop (nearly) every
+      // document the companion cannot use, or pages would come back short and
+      // the companion would stop early. Here that is: at least one linked,
+      // non-excluded channel on the document or on its collection. A document
+      // that excludes all of its inherited channels still passes this and is
+      // dropped below once the exact effective channels are known, which
+      // makes a page shorter than the limit only in that rare case.
+      const hasChannels = Sequelize.literal(`EXISTS (
+        SELECT 1 FROM "linked_sources" ls
+        WHERE ls."teamId" = "document_verification"."teamId"
+        AND ls."kind" = '${LinkedSourceKind.SlackChannel}'
+        AND ls."excluded" = false
+        AND (
+          ls."documentId" = "document_verification"."documentId"
+          OR ls."collectionId" = "document"."collectionId"
+        )
+      )`);
+
+      const options = {
+        where: {
+          teamId: user.teamId,
+          status: VerificationStatus.Verified,
+          verifiedAt: { [Op.ne]: null },
+          [Op.and]: [due, hasChannels],
+        } as WhereOptions<DocumentVerification>,
+        include: [eligibleDocumentInclude()],
+      };
+
+      const { results, pagination: page } = await paginateQuery(
+        ctx,
+        (opts) =>
+          DocumentVerification.findAll({
+            ...options,
+            order: [
+              ["verifiedAt", "ASC"],
+              ["id", "ASC"],
+            ],
+            offset: opts.offset,
+            limit: opts.limit,
+          }),
+        () => DocumentVerification.count(options)
+      );
+
+      const documents = results.map((v) => v.document);
+      const [channels, checks] = await Promise.all([
+        effectiveChannelsFor(documents),
+        DriftCheck.findAll({
+          where: { documentId: documents.map((d) => d.id) },
+        }),
+      ]);
+      const checkByDocument = new Map(checks.map((c) => [c.documentId, c]));
+
+      const items: DriftDueItem[] = [];
+      for (const verification of results) {
+        const effective = channels.get(verification.documentId) ?? [];
+        if (!effective.length) {
+          continue;
+        }
+        items.push(
+          await presentDriftDueItem(
+            verification,
+            verification.document,
+            effective,
+            checkByDocument.get(verification.documentId)
+          )
+        );
+      }
+
+      ctx.body = { pagination: page, data: items };
+    }
+  );
+
+  router.post(
+    "verifications.serviceRecordDriftCheck",
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    serviceKeyOnly,
+    validate(T.VerificationsServiceRecordDriftCheckSchema),
+    transaction(),
+    async (ctx: Context<T.VerificationsServiceRecordDriftCheckReq>) => {
+      const { documentId, checkedAt, channelCursors, result, conflict } =
+        ctx.input.body;
+      const { user } = ctx.auth;
+      const tx = ctx.transaction;
+
+      const document = await Document.findOne({
+        where: { id: documentId, teamId: user.teamId },
+        attributes: ["id"],
+        transaction: tx,
+      });
+      if (!document) {
+        throw NotFoundError("Document could not be found");
+      }
+
+      const existing = await DriftCheck.findByPk(document.id, {
+        transaction: tx,
+      });
+
+      const values = {
+        teamId: user.teamId,
+        lastCheckedAt: new Date(checkedAt),
+        channelCursors: { ...existing?.channelCursors, ...channelCursors },
+        lastResult: result,
+        lastConflict: result === "conflict" ? (conflict ?? null) : null,
+      };
+      if (existing) {
+        await existing.update(values, { transaction: tx });
+      } else {
+        await DriftCheck.create(
+          { documentId: document.id, ...values },
+          { transaction: tx }
+        );
+      }
+
+      ctx.body = { data: { documentId: document.id } };
     }
   );
 }
