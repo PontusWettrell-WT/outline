@@ -5,6 +5,7 @@ import type {
 } from "@server/models";
 import { attentionFor } from "../../shared/attention";
 import type { MyDocumentItem, MyDocumentOwnership } from "../../shared/types";
+import { reasonTextFor } from "./verification";
 import { VerificationRules } from "../VerificationRules";
 
 /** Data loaded once for all documents, so presenting does not query. */
@@ -63,7 +64,7 @@ export function presentMyDocument(
     outdatedReason: verification.outdatedReasonKind
       ? {
           kind: verification.outdatedReasonKind,
-          text: verification.outdatedReasonText ?? null,
+          text: reasonTextFor(verification, user.isGuest),
           by: outdatedBy ? { id: outdatedBy.id, name: outdatedBy.name } : null,
         }
       : null,

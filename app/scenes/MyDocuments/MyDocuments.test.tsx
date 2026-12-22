@@ -193,6 +193,41 @@ describe("MyDocuments", () => {
     await unmount();
   });
 
+  it("shows the drift text instead of the generic line", async () => {
+    const drift = makeItem({
+      documentId: "d4",
+      title: "Pricing",
+      status: VerificationStatus.Outdated,
+      attention: AttentionKind.Outdated,
+      outdatedReason: {
+        kind: OutdatedReasonKind.Drift,
+        text: "#ops: Price is now 10 https://acme.slack.com/archives/C1/p1",
+        by: null,
+      },
+    });
+    const guestDrift = makeItem({
+      documentId: "d5",
+      title: "Runbook",
+      status: VerificationStatus.Outdated,
+      attention: AttentionKind.Outdated,
+      outdatedReason: { kind: OutdatedReasonKind.Drift, text: null, by: null },
+    });
+    setup({
+      attention: [drift, guestDrift],
+      documents: [drift, guestDrift],
+    });
+    const { container, unmount } = await renderPage();
+    const rows = Array.from(container.querySelectorAll("li"));
+
+    expect(rows[0].textContent).toContain("#ops: Price is now 10");
+    expect(rows[0].textContent).not.toContain("Linked sources have changed");
+    expect(
+      Array.from(rows[0].querySelectorAll("a")).map((a) => a.textContent)
+    ).toContain("View in Slack");
+    expect(rows[1].textContent).toContain("Linked sources have changed");
+    await unmount();
+  });
+
   it("shows review and needs-update rows before document rows", async () => {
     const changeRequests: MyChangeRequestItem[] = [
       {

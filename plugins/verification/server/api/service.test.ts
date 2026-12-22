@@ -13,6 +13,7 @@ import {
   buildDocumentVerification,
   buildGroup,
   buildGroupUser,
+  buildGuestUser,
   buildTeam,
   buildUser,
 } from "@server/test/factories";
@@ -583,6 +584,43 @@ describe("outdatedReason.by", () => {
       name: ctx.owner.name,
     });
     expect((await expiredRes.json()).data.outdatedReason.by).toBeNull();
+  });
+});
+
+describe("drift reason text for a guest owner", () => {
+  const text = "#ops: Pricing changed https://acme.slack.com/archives/C1/p1";
+
+  it("is null for a guest owner and kept for a member owner", async () => {
+    const ctx = await setup();
+    const guest = await buildGuestUser({ teamId: ctx.team.id });
+    const drift = {
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Drift,
+      outdatedReasonText: text,
+    };
+    const forGuest = await buildVerified(ctx, 1, {
+      ...drift,
+      ownerUserId: guest.id,
+    });
+    const forMember = await buildVerified(ctx, 1, drift);
+
+    const guestRes = await servicePost(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
+      { body: { documentId: forGuest.document.id } }
+    );
+    const memberRes = await servicePost(
+      "/api/verifications.serviceInfo",
+      ctx.admin,
+      { body: { documentId: forMember.document.id } }
+    );
+
+    expect((await guestRes.json()).data.outdatedReason).toMatchObject({
+      kind: OutdatedReasonKind.Drift,
+      text: null,
+    });
+    expect((await memberRes.json()).data.outdatedReason.text).toEqual(text);
   });
 });
 

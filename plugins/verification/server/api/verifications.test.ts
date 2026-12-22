@@ -17,6 +17,7 @@ import {
   buildDraftDocument,
   buildGroup,
   buildGroupUser,
+  buildGuestUser,
   buildTeam,
   buildUser,
   buildViewer,
@@ -915,6 +916,101 @@ describe("writes on an ineligible document", () => {
     expect(
       await DocumentVerification.count({ where: { documentId: document.id } })
     ).toEqual(0);
+  });
+});
+
+describe("drift reason text visibility", () => {
+  const text = "#ops: Pricing changed https://acme.slack.com/archives/C1/p1";
+
+  it("hides the text from a guest and shows it to a member in info", async () => {
+    const { team, document } = await setup();
+    const member = await buildUser({ teamId: team.id });
+    const guest = await buildGuestUser({ teamId: team.id });
+    await UserMembership.create({
+      createdById: member.id,
+      documentId: document.id,
+      userId: guest.id,
+      permission: CollectionPermission.Read,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: document.id,
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Drift,
+      outdatedReasonText: text,
+    });
+
+    const guestRes = await server.post("/api/verifications.info", guest, {
+      body: { documentId: document.id },
+    });
+    const memberRes = await server.post("/api/verifications.info", member, {
+      body: { documentId: document.id },
+    });
+
+    expect(guestRes.status).toEqual(200);
+    expect((await guestRes.json()).data.outdatedReason).toMatchObject({
+      kind: OutdatedReasonKind.Drift,
+      text: null,
+    });
+    expect((await memberRes.json()).data.outdatedReason.text).toEqual(text);
+  });
+
+  it("hides the text from a guest owner in mine", async () => {
+    const { team, creator, collection } = await setup();
+    const guest = await buildGuestUser({ teamId: team.id });
+    const doc = await buildDocument({
+      teamId: team.id,
+      userId: creator.id,
+      collectionId: collection.id,
+    });
+    await UserMembership.create({
+      createdById: creator.id,
+      collectionId: collection.id,
+      userId: guest.id,
+      permission: CollectionPermission.Read,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: doc.id,
+      ownerUserId: guest.id,
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Drift,
+      outdatedReasonText: text,
+    });
+    const owner = await buildUser({ teamId: team.id });
+    const memberDoc = await buildDocument({
+      teamId: team.id,
+      userId: creator.id,
+      collectionId: collection.id,
+    });
+    await buildDocumentVerification({
+      teamId: team.id,
+      documentId: memberDoc.id,
+      ownerUserId: owner.id,
+      status: VerificationStatus.Outdated,
+      outdatedAt: new Date(),
+      outdatedReasonKind: OutdatedReasonKind.Drift,
+      outdatedReasonText: text,
+    });
+
+    const guestRes = await server.post("/api/verifications.mine", guest, {
+      body: {},
+    });
+    const memberRes = await server.post("/api/verifications.mine", owner, {
+      body: {},
+    });
+
+    const guestItem = (await guestRes.json()).data.documents[0];
+    expect(guestRes.status).toEqual(200);
+    expect(guestItem.outdatedReason).toMatchObject({
+      kind: OutdatedReasonKind.Drift,
+      text: null,
+    });
+    expect(
+      (await memberRes.json()).data.documents[0].outdatedReason.text
+    ).toEqual(text);
   });
 });
 

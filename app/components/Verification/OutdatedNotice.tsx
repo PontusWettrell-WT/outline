@@ -13,6 +13,7 @@ import type Document from "~/models/Document";
 import Button from "~/components/Button";
 import { DeprecationNotice } from "~/components/DeprecationNotice";
 import Flex from "~/components/Flex";
+import { DriftReason } from "./DriftReason";
 import { useVerification } from "./useVerification";
 
 interface Props {
@@ -71,6 +72,11 @@ export const OutdatedNotice = observer(function OutdatedNotice({
       <DangerNotice icon={<WarningIcon />}>
         <Flex align="center" gap={12} wrap>
           <span>{message}</span>
+          {reason?.kind === OutdatedReasonKind.Drift && reason.text ? (
+            <DriftLine>
+              <DriftReason text={reason.text} />
+            </DriftLine>
+          ) : null}
           {info.abilities.verify ? (
             <Button neutral onClick={handleVerify} disabled={busy}>
               {t("Verify")}
@@ -81,6 +87,13 @@ export const OutdatedNotice = observer(function OutdatedNotice({
     </div>
   );
 });
+
+const DriftLine = styled.span`
+  a {
+    color: ${s("white")};
+    text-decoration: underline;
+  }
+`;
 
 const DangerNotice = styled(DeprecationNotice)`
   background: ${s("danger")};

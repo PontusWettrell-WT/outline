@@ -13,6 +13,7 @@ import type {
   MyDocumentItem,
 } from "../../../../plugins/verification/shared/types";
 import Button from "~/components/Button";
+import { DriftReason } from "~/components/Verification/DriftReason";
 import Text from "~/components/Text";
 import Time from "~/components/Time";
 import { changeRequestPath } from "~/utils/routeHelpers";
@@ -214,7 +215,11 @@ const Reason = ({ item }: { item: MyDocumentItem }) => {
     );
   }
   if (reason?.kind === OutdatedReasonKind.Drift) {
-    return <>{t("Linked sources have changed")}</>;
+    return reason.text ? (
+      <DriftReason text={reason.text} />
+    ) : (
+      <>{t("Linked sources have changed")}</>
+    );
   }
 
   return <>{t("Verification expired")}</>;

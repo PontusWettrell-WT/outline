@@ -1,6 +1,7 @@
 import { Group, User } from "@server/models";
 import type { Document, DocumentVerification } from "@server/models";
 import { can } from "@server/policies";
+import { OutdatedReasonKind } from "../../shared/types";
 import type {
   VerificationAbilities,
   VerificationInfo,
@@ -76,7 +77,7 @@ export async function presentVerification(
     outdatedReason: verification.outdatedReasonKind
       ? {
           kind: verification.outdatedReasonKind,
-          text: verification.outdatedReasonText ?? null,
+          text: reasonTextFor(verification, user.isGuest),
           by: outdatedBy,
         }
       : null,
@@ -87,6 +88,27 @@ export async function presentVerification(
       : NoAbilities,
     openChangeRequestCount: openChangeRequests.get(document.id) ?? 0,
   };
+}
+
+/**
+ * The reason text to show. The text of a Drift reason quotes Slack, so it is
+ * only shown to team members, never to guests.
+ *
+ * @param verification the verification state of the document.
+ * @param hideDrift true when the viewer is a guest.
+ * @returns the reason text, or null when there is none or it is hidden.
+ */
+export function reasonTextFor(
+  verification: DocumentVerification,
+  hideDrift: boolean
+): string | null {
+  if (
+    hideDrift &&
+    verification.outdatedReasonKind === OutdatedReasonKind.Drift
+  ) {
+    return null;
+  }
+  return verification.outdatedReasonText ?? null;
 }
 
 async function presentAbilities(

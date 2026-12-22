@@ -158,6 +158,45 @@ describe("OutdatedNotice", () => {
     await unmount();
   });
 
+  it("shows the drift text with a link to Slack", async () => {
+    const { container, unmount } = await renderNotice(
+      makeInfo({
+        outdatedReason: {
+          kind: OutdatedReasonKind.Drift,
+          text: "#ops: Price is now 10 https://acme.slack.com/archives/C1/p1",
+          by: null,
+        },
+      })
+    );
+    expect(container.textContent).toContain(
+      "This document may be wrong. Its linked sources have changed."
+    );
+    expect(container.textContent).toContain("#ops: Price is now 10");
+    const link = container.querySelector("a");
+    expect(link?.textContent).toBe("View in Slack");
+    expect(link?.getAttribute("href")).toBe(
+      "https://acme.slack.com/archives/C1/p1"
+    );
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+    await unmount();
+  });
+
+  it("does not link a URL that is not Slack", async () => {
+    const { container, unmount } = await renderNotice(
+      makeInfo({
+        outdatedReason: {
+          kind: OutdatedReasonKind.Drift,
+          text: "#ops: See https://evil.example.com/x",
+          by: null,
+        },
+      })
+    );
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toContain("https://evil.example.com/x");
+    await unmount();
+  });
+
   it("hides the Verify button without the ability", async () => {
     const { container, unmount } = await renderNotice(
       makeInfo({
