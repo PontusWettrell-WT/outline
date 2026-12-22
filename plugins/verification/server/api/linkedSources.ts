@@ -74,6 +74,9 @@ router.post(
   auth(),
   validate(T.LinkedSourcesListSchema),
   async (ctx: Context<T.LinkedSourcesListReq>) => {
+    if (ctx.auth.user.isGuest) {
+      throw AuthorizationError("Guests cannot list linked sources");
+    }
     const { document, collection } = await loadTarget(ctx, "read");
 
     if (document) {
@@ -209,7 +212,7 @@ router.post(
       : null;
 
     if (inherited) {
-      await LinkedSource.findOrCreate({
+      const [own, created] = await LinkedSource.findOrCreate({
         where: { documentId: document.id, kind, externalId: channelId },
         defaults: {
           teamId: user.teamId,
@@ -219,6 +222,11 @@ router.post(
         },
         transaction: tx,
       });
+      if (!created && !own.excluded) {
+        // The document also linked the channel itself; turn that link into
+        // an exclusion so the inherited channel is left out too.
+        await own.update({ excluded: true }, { transaction: tx });
+      }
     } else {
       await LinkedSource.destroy({
         where: { documentId: document.id, kind, externalId: channelId },

@@ -1788,9 +1788,11 @@ export const openDocumentLinkedSources = createAction({
       ? stores.documents.get(activeDocumentId)
       : undefined;
 
+    // Guests cannot see linked channel names.
     return (
       !!document &&
       !document.isDeleted &&
+      !stores.auth.user?.isGuest &&
       stores.policies.abilities(document.id).read
     );
   },

@@ -1,5 +1,5 @@
 import { CollectionPermission } from "@shared/types";
-import { LinkedSource } from "@server/models";
+import { LinkedSource, UserMembership } from "@server/models";
 import {
   buildCollection,
   buildDocument,
@@ -88,6 +88,30 @@ describe("#linkedSources.list", () => {
     });
     expect(both.status).toEqual(400);
     expect(none.status).toEqual(400);
+  });
+
+  it("rejects guests, even with access to the collection", async () => {
+    const { team, user, collection, document } = await setup();
+    const guest = await buildGuestUser({ teamId: team.id });
+    await UserMembership.create({
+      createdById: user.id,
+      collectionId: collection.id,
+      userId: guest.id,
+      permission: CollectionPermission.Read,
+    });
+    const docRes = await server.post("/api/documents.info", guest, {
+      body: { id: document.id },
+    });
+    expect(docRes.status).toEqual(200);
+    for (const body of [
+      { documentId: document.id },
+      { collectionId: collection.id },
+    ]) {
+      const res = await server.post("/api/linkedSources.list", guest, {
+        body,
+      });
+      expect(res.status).toEqual(403);
+    }
   });
 
   it("returns 404 for a document in another team", async () => {
@@ -240,6 +264,34 @@ describe("#linkedSources.delete", () => {
     });
     expect(row?.excluded).toEqual(true);
     expect(row?.name).toEqual("eng");
+  });
+
+  it("excludes an inherited channel the document also links itself", async () => {
+    const { team, user, collection, document } = await setup();
+    await buildLinkedSource({
+      teamId: team.id,
+      documentId: document.id,
+      createdById: user.id,
+      externalId: "C1",
+      name: "eng",
+    });
+    await buildLinkedSource({
+      teamId: team.id,
+      collectionId: collection.id,
+      createdById: user.id,
+      externalId: "C1",
+      name: "eng",
+    });
+    const res = await server.post("/api/linkedSources.delete", user, {
+      body: { documentId: document.id, channelId: "C1" },
+    });
+    const body = await res.json();
+    expect(res.status).toEqual(200);
+    expect(body.data).toEqual([]);
+    const list = await server.post("/api/linkedSources.list", user, {
+      body: { documentId: document.id },
+    });
+    expect((await list.json()).data).toEqual([]);
   });
 
   it("removes a document's own link", async () => {
