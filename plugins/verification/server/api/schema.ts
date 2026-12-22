@@ -196,6 +196,12 @@ export const VerificationsMarkOutdatedSchema = BaseSchema.extend({
        * its content hash is this one.
        */
       expectedHash: z.string().length(64).optional(),
+
+      /**
+       * When given, the document is only marked if it is still Verified and
+       * was last verified at this time, so a re-verify without an edit counts.
+       */
+      expectedVerifiedAt: z.iso.datetime({ offset: true }).optional(),
     })
     .strict(),
 });

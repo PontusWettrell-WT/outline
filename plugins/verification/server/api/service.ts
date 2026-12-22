@@ -239,8 +239,13 @@ export function registerServiceRoutes(router: Router) {
     validate(T.VerificationsMarkOutdatedSchema),
     transaction(),
     async (ctx: Context<T.VerificationsMarkOutdatedReq>) => {
-      const { documentId, reasonKind, reasonText, expectedHash } =
-        ctx.input.body;
+      const {
+        documentId,
+        reasonKind,
+        reasonText,
+        expectedHash,
+        expectedVerifiedAt,
+      } = ctx.input.body;
       const { user } = ctx.auth;
 
       const document = await Document.findOne({
@@ -261,7 +266,8 @@ export function registerServiceRoutes(router: Router) {
         reasonKind,
         reasonText,
         VerificationService.actorFromContext(ctx),
-        expectedHash
+        expectedHash,
+        expectedVerifiedAt
       );
 
       ctx.body = { data: await presentServiceItem(verification, document) };
@@ -341,12 +347,13 @@ export function registerServiceRoutes(router: Router) {
       )`);
 
       // Pagination happens in SQL, so the SQL must already drop (nearly) every
-      // document the companion cannot use, or pages would come back short and
-      // the companion would stop early. Here that is: at least one linked,
-      // non-excluded channel on the document or on its collection. A document
-      // that excludes all of its inherited channels still passes this and is
-      // dropped below once the exact effective channels are known, which
-      // makes a page shorter than the limit only in that rare case.
+      // document the companion cannot use, to keep pages close to full. Here
+      // that is: at least one linked, non-excluded channel on the document or
+      // on its collection. A document that excludes all of its inherited
+      // channels, or whose channels are all gone from the cached channel
+      // list, still passes this and is dropped below, which makes a page
+      // shorter than the limit. The companion pages until an empty page, so a
+      // short page does not end the list.
       const hasChannels = Sequelize.literal(`EXISTS (
         SELECT 1 FROM "linked_sources" ls
         WHERE ls."teamId" = "document_verification"."teamId"
@@ -392,9 +399,27 @@ export function registerServiceRoutes(router: Router) {
       ]);
       const checkByDocument = new Map(checks.map((c) => [c.documentId, c]));
 
+      // Only read channels still in the cached list. The hourly sync drops
+      // channels that became shared, were archived or were deleted, and those
+      // must no longer be read even though they are still linked.
+      const linkedIds = [
+        ...new Set(
+          [...channels.values()].flat().map((channel) => channel.channelId)
+        ),
+      ];
+      const cached = linkedIds.length
+        ? await SlackChannel.findAll({
+            where: { teamId: user.teamId, channelId: linkedIds },
+            attributes: ["channelId"],
+          })
+        : [];
+      const cachedIds = new Set(cached.map((c) => c.channelId));
+
       const items: DriftDueItem[] = [];
       for (const verification of results) {
-        const effective = channels.get(verification.documentId) ?? [];
+        const effective = (channels.get(verification.documentId) ?? []).filter(
+          (channel) => cachedIds.has(channel.channelId)
+        );
         if (!effective.length) {
           continue;
         }

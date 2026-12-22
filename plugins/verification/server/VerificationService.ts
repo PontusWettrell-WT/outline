@@ -170,6 +170,8 @@ export class VerificationService {
    * @param actor the actor information.
    * @param expectedHash when given, nothing changes unless the document is
    * Verified and its stored content still has this hash.
+   * @param expectedVerifiedAt when given, an ISO time; nothing changes unless
+   * the document is Verified and was last verified at this time.
    */
   static async markOutdated(
     verification: DocumentVerification,
@@ -177,7 +179,8 @@ export class VerificationService {
     reasonKind: OutdatedReasonKind.Expired | OutdatedReasonKind.Drift,
     reasonText: string | undefined,
     actor: VerificationActor,
-    expectedHash?: string
+    expectedHash?: string,
+    expectedVerifiedAt?: string
   ): Promise<void> {
     if (verification.status === VerificationStatus.Outdated) {
       return;
@@ -186,10 +189,20 @@ export class VerificationService {
     // The caller judged a specific version of a Verified document. If it was
     // edited or re-verified since, that judgement no longer applies. The
     // content is read again under the lock to see the latest edit.
-    if (expectedHash) {
+    if (expectedHash || expectedVerifiedAt) {
       if (verification.status !== VerificationStatus.Verified) {
         return;
       }
+    }
+    // A re-verify without an edit keeps the hash but moves the verification time.
+    if (
+      expectedVerifiedAt &&
+      verification.verifiedAt?.getTime() !==
+        new Date(expectedVerifiedAt).getTime()
+    ) {
+      return;
+    }
+    if (expectedHash) {
       const stored = await Document.findByPk(document.id, {
         transaction: actor.transaction,
         rejectOnEmpty: true,

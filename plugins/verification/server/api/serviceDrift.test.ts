@@ -95,6 +95,7 @@ async function linkCollection(
   if (existing) {
     return;
   }
+  await cacheChannel(ctx, channel);
   await LinkedSource.create({
     teamId: ctx.team.id,
     collectionId: ctx.collection.id,
@@ -102,6 +103,17 @@ async function linkCollection(
     externalId: channel.id,
     name: channel.name,
     createdById: ctx.admin.id,
+  });
+}
+
+/** Adds a channel to the team's cached channel list, as the hourly sync does. */
+async function cacheChannel(
+  ctx: Awaited<ReturnType<typeof setup>>,
+  channel: { id: string; name: string }
+) {
+  await SlackChannel.findOrCreate({
+    where: { teamId: ctx.team.id, channelId: channel.id },
+    defaults: { name: channel.name, syncedAt: new Date() },
   });
 }
 
@@ -237,6 +249,7 @@ describe("verifications.serviceDriftDue", () => {
   it("returns a document with its own channel and no collection channel", async () => {
     const ctx = await setup();
     const { document } = await buildDoc(ctx, VerificationStatus.Verified, null);
+    await cacheChannel(ctx, { id: "C9", name: "own" });
     await LinkedSource.create({
       teamId: ctx.team.id,
       documentId: document.id,
@@ -250,6 +263,37 @@ describe("verifications.serviceDriftDue", () => {
     expect((await res.json()).data[0].channels).toEqual([
       { channelId: "C9", name: "own" },
     ]);
+  });
+
+  it("leaves out channels no longer in the cached channel list", async () => {
+    const ctx = await setup();
+    const { document } = await buildDoc(ctx);
+    // C2 was linked, then became shared, archived or deleted, so the hourly
+    // sync dropped it from the cache.
+    await LinkedSource.create({
+      teamId: ctx.team.id,
+      documentId: document.id,
+      kind: LinkedSourceKind.SlackChannel,
+      externalId: "C2",
+      name: "gone",
+      createdById: ctx.admin.id,
+    });
+
+    const res = await servicePost(route, ctx.admin);
+    const body = await res.json();
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].channels).toEqual([
+      { channelId: "C1", name: "general" },
+    ]);
+  });
+
+  it("does not return a document whose channels are all gone from the cache", async () => {
+    const ctx = await setup();
+    await buildDoc(ctx);
+    await SlackChannel.destroy({ where: { teamId: ctx.team.id } });
+
+    const res = await servicePost(route, ctx.admin);
+    expect((await res.json()).data).toHaveLength(0);
   });
 });
 
@@ -339,6 +383,51 @@ describe("verifications.markOutdated with expectedHash", () => {
     expect(res.status).toEqual(200);
     expect((await res.json()).data.status).toEqual(VerificationStatus.Verified);
     expect(await statusOf(document.id)).toEqual(VerificationStatus.Verified);
+  });
+
+  it("marks when expectedVerifiedAt matches the stored verification time", async () => {
+    const ctx = await setup();
+    const { document, verification } = await buildDoc(ctx);
+
+    const res = await servicePost(route, ctx.admin, {
+      documentId: document.id,
+      reasonKind: OutdatedReasonKind.Drift,
+      expectedHash: VerificationRules.contentHash(document),
+      expectedVerifiedAt: verification.verifiedAt!.toISOString(),
+    });
+    expect(res.status).toEqual(200);
+    expect(await statusOf(document.id)).toEqual(VerificationStatus.Outdated);
+  });
+
+  it("leaves a document re-verified without an edit alone", async () => {
+    const ctx = await setup();
+    const { document, verification } = await buildDoc(ctx);
+    const readAt = verification.verifiedAt!.toISOString();
+    await verification.update({
+      verifiedAt: new Date(verification.verifiedAt!.getTime() + 60_000),
+    });
+
+    const res = await servicePost(route, ctx.admin, {
+      documentId: document.id,
+      reasonKind: OutdatedReasonKind.Drift,
+      expectedHash: VerificationRules.contentHash(document),
+      expectedVerifiedAt: readAt,
+    });
+    expect(res.status).toEqual(200);
+    expect((await res.json()).data.status).toEqual(VerificationStatus.Verified);
+    expect(await statusOf(document.id)).toEqual(VerificationStatus.Verified);
+  });
+
+  it("rejects an expectedVerifiedAt that is not an ISO time", async () => {
+    const ctx = await setup();
+    const { document } = await buildDoc(ctx);
+
+    const res = await servicePost(route, ctx.admin, {
+      documentId: document.id,
+      reasonKind: OutdatedReasonKind.Drift,
+      expectedVerifiedAt: "yesterday",
+    });
+    expect(res.status).toEqual(400);
   });
 
   it("leaves an Unverified document Unverified", async () => {

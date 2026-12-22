@@ -195,6 +195,7 @@ export interface DriftDueItem {
   text: string;
   /** The hash to send back as `expectedHash` when marking Outdated. */
   contentHash: string;
+  /** The time to send back as `expectedVerifiedAt` when marking Outdated. */
   verifiedAt: string;
   lastCheckedAt: string | null;
   /** Per channel id, the Slack timestamp the next check reads from. */
