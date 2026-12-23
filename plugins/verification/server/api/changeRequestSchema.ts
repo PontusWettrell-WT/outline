@@ -275,3 +275,11 @@ export const ChangeRequestsServiceWithdrawSchema = BaseSchema.extend({
 export type ChangeRequestsServiceWithdrawReq = z.infer<
   typeof ChangeRequestsServiceWithdrawSchema
 >;
+
+export const ChangeRequestsServiceRebaseDueSchema = BaseSchema.extend({
+  body: z.object({}),
+});
+
+export type ChangeRequestsServiceRebaseDueReq = z.infer<
+  typeof ChangeRequestsServiceRebaseDueSchema
+>;

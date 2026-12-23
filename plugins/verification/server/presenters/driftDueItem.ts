@@ -4,7 +4,13 @@ import type {
   DocumentVerification,
   DriftCheck,
 } from "@server/models";
-import type { DriftDueItem, EffectiveChannel } from "../../shared/types";
+import type { ChangeRequest } from "@server/models";
+import type { ChangeRequestStatus } from "../../shared/changeRequests";
+import type {
+  DriftDueItem,
+  EffectiveChannel,
+  MaintenanceMode,
+} from "../../shared/types";
 import { VerificationRules } from "../VerificationRules";
 
 /**
@@ -14,13 +20,17 @@ import { VerificationRules } from "../VerificationRules";
  * @param document the document, with its content loaded.
  * @param channels the effective channels of the document.
  * @param check the last drift check of the document, if any.
+ * @param maintenanceMode the effective Maintenance mode of the document.
+ * @param agentRequest the newest open or Needs Rebase request by the agent.
  * @returns the drift due item.
  */
 export async function presentDriftDueItem(
   verification: DocumentVerification,
   document: Document,
   channels: EffectiveChannel[],
-  check?: DriftCheck
+  check: DriftCheck | undefined,
+  maintenanceMode: MaintenanceMode,
+  agentRequest?: ChangeRequest
 ): Promise<DriftDueItem> {
   return {
     documentId: document.id,
@@ -31,5 +41,15 @@ export async function presentDriftDueItem(
     lastCheckedAt: check?.lastCheckedAt?.toISOString() ?? null,
     channelCursors: check?.channelCursors ?? {},
     channels: channels.map(({ channelId, name }) => ({ channelId, name })),
+    maintenanceMode,
+    agentRequest: agentRequest
+      ? {
+          id: agentRequest.id,
+          status: agentRequest.status as
+            | ChangeRequestStatus.Open
+            | ChangeRequestStatus.NeedsRebase,
+          conflicts: agentRequest.agentConflicts ?? [],
+        }
+      : null,
   };
 }

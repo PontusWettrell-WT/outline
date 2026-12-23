@@ -21,13 +21,17 @@ import pagination, {
 } from "@server/routes/api/middlewares/pagination";
 import { AuthenticationType } from "@server/types";
 import type { Context } from "@server/types";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
 import {
   DefaultVerificationPeriodMonths,
   LinkedSourceKind,
+  MaintenanceAgentName,
+  MaintenanceMode,
   VerificationStatus,
 } from "../../shared/types";
 import type { DriftDueItem } from "../../shared/types";
-import { effectiveChannelsFor } from "../linkedSources";
+import { cachedChannelsFor } from "../linkedSources";
+import { effectiveModesFor } from "../maintenanceModes";
 import { presentDriftDueItem } from "../presenters/driftDueItem";
 import { eligibleDocumentInclude } from "../queries";
 import { presentChangeRequestServiceItem } from "../presenters/changeRequestServiceItem";
@@ -391,35 +395,33 @@ export function registerServiceRoutes(router: Router) {
       );
 
       const documents = results.map((v) => v.document);
-      const [channels, checks] = await Promise.all([
-        effectiveChannelsFor(documents),
+      const [channels, modes, requests, checks] = await Promise.all([
+        cachedChannelsFor(documents, user.teamId),
+        effectiveModesFor(documents),
+        ChangeRequest.findAll({
+          where: {
+            documentId: documents.map((d) => d.id),
+            authorServiceName: MaintenanceAgentName,
+            status: [ChangeRequestStatus.Open, ChangeRequestStatus.NeedsRebase],
+          },
+          order: [["createdAt", "DESC"]],
+        }),
         DriftCheck.findAll({
           where: { documentId: documents.map((d) => d.id) },
         }),
       ]);
       const checkByDocument = new Map(checks.map((c) => [c.documentId, c]));
-
-      // Only read channels still in the cached list. The hourly sync drops
-      // channels that became shared, were archived or were deleted, and those
-      // must no longer be read even though they are still linked.
-      const linkedIds = [
-        ...new Set(
-          [...channels.values()].flat().map((channel) => channel.channelId)
-        ),
-      ];
-      const cached = linkedIds.length
-        ? await SlackChannel.findAll({
-            where: { teamId: user.teamId, channelId: linkedIds },
-            attributes: ["channelId"],
-          })
-        : [];
-      const cachedIds = new Set(cached.map((c) => c.channelId));
+      // Newest first, so the first request seen per document is the newest.
+      const requestByDocument = new Map<string, ChangeRequest>();
+      for (const request of requests) {
+        if (!requestByDocument.has(request.documentId)) {
+          requestByDocument.set(request.documentId, request);
+        }
+      }
 
       const items: DriftDueItem[] = [];
       for (const verification of results) {
-        const effective = (channels.get(verification.documentId) ?? []).filter(
-          (channel) => cachedIds.has(channel.channelId)
-        );
+        const effective = channels.get(verification.documentId) ?? [];
         if (!effective.length) {
           continue;
         }
@@ -428,7 +430,9 @@ export function registerServiceRoutes(router: Router) {
             verification,
             verification.document,
             effective,
-            checkByDocument.get(verification.documentId)
+            checkByDocument.get(verification.documentId),
+            modes.get(verification.documentId) ?? MaintenanceMode.Manual,
+            requestByDocument.get(verification.documentId)
           )
         );
       }

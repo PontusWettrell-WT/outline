@@ -1,5 +1,13 @@
 import { CollectionPermission } from "@shared/types";
-import { ChangeRequest, Event } from "@server/models";
+import { sequelize } from "@server/storage/database";
+import {
+  ChangeRequest,
+  Document,
+  Event,
+  LinkedSource,
+  MaintenanceSetting,
+  SlackChannel,
+} from "@server/models";
 import type { User } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import {
@@ -13,6 +21,11 @@ import {
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
 import { ChangeRequestStatus } from "../../shared/changeRequests";
+import {
+  LinkedSourceKind,
+  MaintenanceAgentName,
+  MaintenanceMode,
+} from "../../shared/types";
 import type { AgentConflict } from "../../shared/types";
 import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
@@ -24,6 +37,7 @@ const ServiceScopes = [
   "/api/changeRequests.serviceCreate",
   "/api/changeRequests.serviceUpdate",
   "/api/changeRequests.serviceWithdraw",
+  "/api/changeRequests.serviceRebaseDue",
 ];
 
 function conflict(overrides: Partial<AgentConflict> = {}): AgentConflict {
@@ -721,5 +735,148 @@ describe("changeRequests.serviceWithdraw", () => {
     );
 
     expect(res.status).toEqual(403);
+  });
+});
+
+describe("changeRequests.serviceRebaseDue", () => {
+  const route = "/api/changeRequests.serviceRebaseDue";
+
+  async function agentRequest(
+    ctx: Awaited<ReturnType<typeof setup>>,
+    overrides: Partial<ChangeRequest> = {}
+  ) {
+    return buildChangeRequest({
+      teamId: ctx.team.id,
+      documentId: ctx.document.id,
+      status: ChangeRequestStatus.NeedsRebase,
+      authorUserId: null,
+      authorServiceName: MaintenanceAgentName,
+      agentConflicts: conflicts,
+      ...overrides,
+    });
+  }
+
+  async function touch(documentId: string, minutesAgo: number) {
+    await sequelize.query(
+      'UPDATE documents SET "updatedAt" = :at WHERE id = :id',
+      {
+        replacements: {
+          at: new Date(Date.now() - minutesAgo * 60_000),
+          id: documentId,
+        },
+      }
+    );
+  }
+
+  async function linkChannel(
+    ctx: Awaited<ReturnType<typeof setup>>,
+    channelId: string,
+    cached: boolean
+  ) {
+    if (cached) {
+      await SlackChannel.create({
+        teamId: ctx.team.id,
+        channelId,
+        name: channelId,
+        syncedAt: new Date(),
+      });
+    }
+    await LinkedSource.create({
+      teamId: ctx.team.id,
+      collectionId: ctx.collection.id,
+      kind: LinkedSourceKind.SlackChannel,
+      externalId: channelId,
+      name: channelId,
+      createdById: ctx.admin.id,
+    });
+  }
+
+  it("lists a NeedsRebase agent request on a page updated 20 minutes ago", async () => {
+    const ctx = await setup();
+    await MaintenanceSetting.create({
+      teamId: ctx.team.id,
+      collectionId: ctx.collection.id,
+      mode: MaintenanceMode.SelfMaintained,
+      createdById: ctx.admin.id,
+    } as never);
+    const request = await agentRequest(ctx);
+    await touch(ctx.document.id, 20);
+
+    const res = await servicePost(route, ctx.admin);
+    expect(res.status).toEqual(200);
+    const body = await res.json();
+    expect(body.data).toHaveLength(1);
+    const document = await Document.findByPk(ctx.document.id, {
+      rejectOnEmpty: true,
+    });
+    expect(body.data[0]).toEqual({
+      requestId: request.id,
+      documentId: ctx.document.id,
+      title: "Handbook",
+      text: await DocumentHelper.toMarkdown(document, { includeTitle: false }),
+      hash: VerificationRules.contentHash(document),
+      eligible: true,
+      maintenanceMode: "self_maintained",
+      channels: [],
+      conflicts,
+    });
+  });
+
+  it("omits a page updated 5 minutes ago", async () => {
+    const ctx = await setup();
+    await agentRequest(ctx);
+    await touch(ctx.document.id, 5);
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data).toHaveLength(0);
+  });
+
+  it("omits an Open agent request and a person's NeedsRebase request", async () => {
+    const ctx = await setup();
+    await agentRequest(ctx, { status: ChangeRequestStatus.Open });
+    await agentRequest(ctx, {
+      authorUserId: ctx.owner.id,
+      authorServiceName: null,
+      agentConflicts: null,
+    });
+    await touch(ctx.document.id, 20);
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data).toHaveLength(0);
+  });
+
+  it("omits a deleted document", async () => {
+    const ctx = await setup();
+    await agentRequest(ctx);
+    await touch(ctx.document.id, 20);
+    await ctx.document.destroy();
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data).toHaveLength(0);
+  });
+
+  it("returns eligible false for an archived document", async () => {
+    const ctx = await setup();
+    await agentRequest(ctx);
+    await ctx.document.update({ archivedAt: new Date() });
+    await touch(ctx.document.id, 20);
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].eligible).toEqual(false);
+  });
+
+  it("drops a channel not in slack_channels", async () => {
+    const ctx = await setup();
+    await linkChannel(ctx, "C1", true);
+    await linkChannel(ctx, "C2", false);
+    await agentRequest(ctx);
+    await touch(ctx.document.id, 20);
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data[0].channels).toEqual([{ channelId: "C1", name: "C1" }]);
+  });
+
+  it("is refused with the verification-scope key", async () => {
+    const ctx = await setup();
+    const res = await servicePost(route, ctx.admin, {}, [
+      "/api/verifications.serviceDriftDue",
+    ]);
+    expect([401, 403]).toContain(res.status);
   });
 });

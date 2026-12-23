@@ -234,4 +234,29 @@ export interface DriftDueItem {
   /** Per channel id, the Slack timestamp the next check reads from. */
   channelCursors: Record<string, string>;
   channels: { channelId: string; name: string }[];
+  /** The Maintenance mode that applies to the document. */
+  maintenanceMode: MaintenanceMode;
+  /** The newest open or Needs Rebase request by the agent, if any. */
+  agentRequest: {
+    id: string;
+    status: "open" | "needs_rebase";
+    conflicts: AgentConflict[];
+  } | null;
+}
+
+/** A Needs Rebase agent request due for a redraft, as served to the companion. */
+export interface RebaseDueItem {
+  requestId: string;
+  documentId: string;
+  title: string;
+  /** The document as Markdown without its title, as the draft edits apply to. */
+  text: string;
+  /** The hash of the document, to send back as the base of the redraft. */
+  hash: string;
+  /** Whether the document can still take change requests. */
+  eligible: boolean;
+  maintenanceMode: MaintenanceMode;
+  /** The effective channels still in the cached channel list. */
+  channels: { channelId: string; name: string }[];
+  conflicts: AgentConflict[];
 }

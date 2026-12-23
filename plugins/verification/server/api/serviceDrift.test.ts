@@ -1,11 +1,17 @@
 import { subHours } from "date-fns";
 import { CollectionPermission } from "@shared/types";
-import { DocumentVerification, DriftCheck, SlackChannel } from "@server/models";
+import {
+  DocumentVerification,
+  DriftCheck,
+  MaintenanceSetting,
+  SlackChannel,
+} from "@server/models";
 import type { User } from "@server/models";
 import { LinkedSource } from "@server/models";
 import {
   buildApiKey,
   buildAdmin,
+  buildChangeRequest,
   buildCollection,
   buildDocument,
   buildDocumentVerification,
@@ -13,8 +19,11 @@ import {
   buildUser,
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
 import {
   LinkedSourceKind,
+  MaintenanceAgentName,
+  MaintenanceMode,
   OutdatedReasonKind,
   VerificationStatus,
 } from "../../shared/types";
@@ -294,6 +303,92 @@ describe("verifications.serviceDriftDue", () => {
 
     const res = await servicePost(route, ctx.admin);
     expect((await res.json()).data).toHaveLength(0);
+  });
+});
+
+describe("verifications.serviceDriftDue maintenance", () => {
+  const route = "/api/verifications.serviceDriftDue";
+  const stored = [
+    {
+      channelId: "C1",
+      channelName: "general",
+      messageTs: "1734950000.000100",
+      messageText: "The office opens at 9.",
+      permalink: "https://example.slack.com/archives/C1/p1734950000000100",
+      explanation: "The page says 8.",
+      pageQuote: "opens at 8",
+    },
+  ];
+
+  async function agentRequest(
+    ctx: Awaited<ReturnType<typeof setup>>,
+    documentId: string,
+    status: ChangeRequestStatus,
+    person = false
+  ) {
+    return buildChangeRequest({
+      teamId: ctx.team.id,
+      documentId,
+      status,
+      ...(person
+        ? { authorUserId: ctx.owner.id }
+        : {
+            authorUserId: null,
+            authorServiceName: MaintenanceAgentName,
+            agentConflicts: stored,
+          }),
+    });
+  }
+
+  it("defaults to manual with no agent request", async () => {
+    const ctx = await setup();
+    await buildDoc(ctx);
+    const res = await servicePost(route, ctx.admin);
+    const body = await res.json();
+    expect(body.data[0].maintenanceMode).toEqual("manual");
+    expect(body.data[0].agentRequest).toBeNull();
+  });
+
+  it("returns self_maintained for a Self-maintained collection and the open agent request", async () => {
+    const ctx = await setup();
+    const { document } = await buildDoc(ctx);
+    await MaintenanceSetting.create({
+      teamId: ctx.team.id,
+      collectionId: ctx.collection.id,
+      mode: MaintenanceMode.SelfMaintained,
+      createdById: ctx.admin.id,
+    } as never);
+    const request = await agentRequest(
+      ctx,
+      document.id,
+      ChangeRequestStatus.Open
+    );
+
+    const res = await servicePost(route, ctx.admin);
+    const body = await res.json();
+    expect(body.data[0].maintenanceMode).toEqual("self_maintained");
+    expect(body.data[0].agentRequest).toEqual({
+      id: request.id,
+      status: "open",
+      conflicts: stored,
+    });
+  });
+
+  it("reports a NeedsRebase agent request", async () => {
+    const ctx = await setup();
+    const { document } = await buildDoc(ctx);
+    await agentRequest(ctx, document.id, ChangeRequestStatus.NeedsRebase);
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data[0].agentRequest.status).toEqual("needs_rebase");
+  });
+
+  it("returns agentRequest null for a person's request or a withdrawn one", async () => {
+    const ctx = await setup();
+    const { document } = await buildDoc(ctx);
+    await agentRequest(ctx, document.id, ChangeRequestStatus.Open, true);
+    await agentRequest(ctx, document.id, ChangeRequestStatus.Withdrawn);
+    const body = await (await servicePost(route, ctx.admin)).json();
+    expect(body.data[0].agentRequest).toBeNull();
   });
 });
 

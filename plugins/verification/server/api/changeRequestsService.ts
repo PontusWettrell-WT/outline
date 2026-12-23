@@ -1,5 +1,6 @@
 import type Router from "@koa/router";
 import type { Next } from "koa";
+import { Op } from "sequelize";
 import { UserRole } from "@shared/types";
 import { AuthorizationError, NotFoundError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
@@ -7,8 +8,17 @@ import { transaction } from "@server/middlewares/transaction";
 import validate from "@server/middlewares/validate";
 import { ChangeRequest, Document } from "@server/models";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
+import pagination, {
+  paginateQuery,
+} from "@server/routes/api/middlewares/pagination";
 import { AuthenticationType } from "@server/types";
 import type { Context } from "@server/types";
+import { ChangeRequestStatus } from "../../shared/changeRequests";
+import { MaintenanceAgentName, MaintenanceMode } from "../../shared/types";
+import type { RebaseDueItem } from "../../shared/types";
+import { cachedChannelsFor } from "../linkedSources";
+import { effectiveModesFor } from "../maintenanceModes";
+import { presentRebaseDueItem } from "../presenters/rebaseDueItem";
 import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
 import { VerificationService } from "../VerificationService";
@@ -21,7 +31,11 @@ const ServiceRoutes = [
   "changeRequests.serviceCreate",
   "changeRequests.serviceUpdate",
   "changeRequests.serviceWithdraw",
+  "changeRequests.serviceRebaseDue",
 ];
+
+/** A page must have been quiet this long before its request is redrafted. */
+const RebaseQuietMinutes = 15;
 
 const ServiceScopes = ServiceRoutes.map((route) => `/api/${route}`);
 
@@ -32,6 +46,79 @@ const ServiceScopes = ServiceRoutes.map((route) => `/api/${route}`);
  * @param router the router to add the routes to.
  */
 export function registerChangeRequestServiceRoutes(router: Router) {
+  router.post(
+    "changeRequests.serviceRebaseDue",
+    auth({ role: UserRole.Admin, type: AuthenticationType.API }),
+    changeRequestServiceKeyOnly,
+    pagination(),
+    validate(T.ChangeRequestsServiceRebaseDueSchema),
+    async (ctx: Context<T.ChangeRequestsServiceRebaseDueReq>) => {
+      const { user } = ctx.auth;
+
+      // The owner may still be editing, so a page changed in the last
+      // minutes is left alone until it has been quiet for a while.
+      const quiet = new Date(Date.now() - RebaseQuietMinutes * 60_000);
+      const options = {
+        where: {
+          teamId: user.teamId,
+          authorServiceName: MaintenanceAgentName,
+          status: ChangeRequestStatus.NeedsRebase,
+        },
+        include: [
+          {
+            model: Document,
+            as: "document",
+            required: true,
+            attributes: ["id"],
+            where: { updatedAt: { [Op.lt]: quiet } },
+          },
+        ],
+      };
+
+      const { results, pagination: page } = await paginateQuery(
+        ctx,
+        (opts) =>
+          ChangeRequest.findAll({
+            ...options,
+            order: [
+              ["createdAt", "ASC"],
+              ["id", "ASC"],
+            ],
+            offset: opts.offset,
+            limit: opts.limit,
+          }),
+        () => ChangeRequest.count(options)
+      );
+
+      const documents = await Document.unsafeFindAll({
+        where: { id: results.map((r) => r.documentId) },
+      });
+      const documentById = new Map(documents.map((d) => [d.id, d]));
+      const [channels, modes] = await Promise.all([
+        cachedChannelsFor(documents, user.teamId),
+        effectiveModesFor(documents),
+      ]);
+
+      const items: RebaseDueItem[] = [];
+      for (const request of results) {
+        const document = documentById.get(request.documentId);
+        if (!document) {
+          continue;
+        }
+        items.push(
+          await presentRebaseDueItem(
+            request,
+            document,
+            channels.get(document.id) ?? [],
+            modes.get(document.id) ?? MaintenanceMode.Manual
+          )
+        );
+      }
+
+      ctx.body = { pagination: page, data: items };
+    }
+  );
+
   router.post(
     "changeRequests.serviceDocument",
     auth({ role: UserRole.Admin, type: AuthenticationType.API }),

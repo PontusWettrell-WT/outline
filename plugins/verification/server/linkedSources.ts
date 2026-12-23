@@ -1,7 +1,7 @@
 import { Op } from "sequelize";
 import type { Transaction } from "sequelize";
 import type { Document } from "@server/models";
-import { LinkedSource } from "@server/models";
+import { LinkedSource, SlackChannel } from "@server/models";
 import { LinkedSourceKind } from "../shared/types";
 import type { EffectiveChannel } from "../shared/types";
 
@@ -99,4 +99,40 @@ export async function effectiveChannels(
 ): Promise<EffectiveChannel[]> {
   const map = await effectiveChannelsFor([document], transaction);
   return map.get(document.id) ?? [];
+}
+
+/**
+ * Computes the effective channels of each document, keeping only those still
+ * in the cached channel list. The hourly sync drops channels that became
+ * shared, were archived or were deleted, and those must no longer be read
+ * even though they are still linked.
+ *
+ * @param documents the documents to compute channels for.
+ * @param teamId the team whose cached channel list applies.
+ * @returns the readable channels, keyed by document id.
+ */
+export async function cachedChannelsFor(
+  documents: Document[],
+  teamId: string
+): Promise<Map<string, EffectiveChannel[]>> {
+  const channels = await effectiveChannelsFor(documents);
+  const linkedIds = [
+    ...new Set(
+      [...channels.values()].flat().map((channel) => channel.channelId)
+    ),
+  ];
+  const cached = linkedIds.length
+    ? await SlackChannel.findAll({
+        where: { teamId, channelId: linkedIds },
+        attributes: ["channelId"],
+      })
+    : [];
+  const cachedIds = new Set(cached.map((c) => c.channelId));
+
+  return new Map(
+    [...channels].map(([documentId, list]) => [
+      documentId,
+      list.filter((channel) => cachedIds.has(channel.channelId)),
+    ])
+  );
 }
