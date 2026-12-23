@@ -3,7 +3,9 @@ import * as React from "react";
 import { useTranslation } from "react-i18next";
 import styled from "styled-components";
 import { s } from "@shared/styles";
+import { MaintenanceMode } from "../../../plugins/verification/shared/types";
 import { useLinkedSources, useSlackChannels } from "./useLinkedSources";
+import { useMaintenanceMode } from "./useMaintenanceMode";
 
 interface Props {
   /** The collection whose linked channels to show. */
@@ -34,6 +36,13 @@ export function LinkedSourcesPanel({
   const [query, setQuery] = React.useState("");
   const isEmpty = channels?.length === 0;
   const lookup = useSlackChannels(query, canEdit);
+  const maintenance = useMaintenanceMode(
+    collectionId ? { collectionId } : { documentId }
+  );
+  const modeLabel = (mode: MaintenanceMode | null | undefined) =>
+    mode === MaintenanceMode.SelfMaintained
+      ? t("Self-maintained")
+      : t("Manual");
 
   if (!channels) {
     return error ? <ErrorText role="alert">{error}</ErrorText> : null;
@@ -54,6 +63,45 @@ export function LinkedSourcesPanel({
 
   return (
     <Panel>
+      {maintenance.info ? (
+        <Section>
+          <SectionTitle>{t("Maintenance mode")}</SectionTitle>
+          <Note>
+            {t(
+              "Self-maintained: when Slack contradicts this page, the Maintenance Agent drafts a change request for the owner to review."
+            )}
+          </Note>
+          {canEdit ? (
+            <Select
+              aria-label={t("Maintenance mode")}
+              value={maintenance.info.mode ?? ""}
+              disabled={maintenance.saving}
+              onChange={(event) =>
+                maintenance.setMode(
+                  (event.target.value || null) as MaintenanceMode | null
+                )
+              }
+            >
+              {documentId ? (
+                <option value="">
+                  {t("Follow collection ({{ mode }})", {
+                    mode: modeLabel(maintenance.info.collectionMode),
+                  })}
+                </option>
+              ) : null}
+              <option value={MaintenanceMode.Manual}>{t("Manual")}</option>
+              <option value={MaintenanceMode.SelfMaintained}>
+                {t("Self-maintained")}
+              </option>
+            </Select>
+          ) : (
+            <Note>{modeLabel(maintenance.info.effective)}</Note>
+          )}
+          {maintenance.error ? (
+            <ErrorText role="alert">{maintenance.error}</ErrorText>
+          ) : null}
+        </Section>
+      ) : null}
       {notConnected ? (
         <Note>
           {t("Slack isn't connected yet. Ask an admin to set it up.")}
@@ -133,6 +181,28 @@ const Panel = styled.div`
   flex-direction: column;
   gap: 12px;
   min-width: 280px;
+`;
+
+const Section = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`;
+
+const SectionTitle = styled.div`
+  font-size: 14px;
+  font-weight: 500;
+`;
+
+const Select = styled.select`
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid ${s("inputBorder")};
+  border-radius: 6px;
+  background: ${s("background")};
+  color: ${s("text")};
+  font: inherit;
+  font-size: 14px;
 `;
 
 const Note = styled.div`

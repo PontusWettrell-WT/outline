@@ -30,10 +30,21 @@ type Routes = {
   list?: unknown[];
   channels?: unknown[];
   channelsFail?: boolean;
+  maintenance?: unknown;
 };
 
-function mockRoutes({ list = [], channels = [], channelsFail }: Routes) {
+const manualInfo = { mode: null, collectionMode: null, effective: "manual" };
+
+function mockRoutes({
+  list = [],
+  channels = [],
+  channelsFail,
+  maintenance = manualInfo,
+}: Routes) {
   postMock.mockImplementation((async (path: string) => {
+    if (path.startsWith("/maintenanceModes.")) {
+      return { data: maintenance };
+    }
     if (path === "/linkedSources.list") {
       return { data: list };
     }
@@ -104,6 +115,7 @@ describe("LinkedSourcesPanel", () => {
       canEdit: false,
     });
     expect(container.querySelector("input")).toBeNull();
+    expect(container.querySelector("select")).toBeNull();
     expect(container.querySelector("button")).toBeNull();
     expect(postMock).not.toHaveBeenCalledWith(
       "/slackChannels.list",
@@ -225,5 +237,107 @@ describe("LinkedSourcesPanel", () => {
     expect(container.textContent).toContain("Couldn't load Slack channels.");
     expect(container.textContent).not.toContain("isn't connected");
     await unmount();
+  });
+
+  describe("maintenance mode", () => {
+    const optionTexts = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll("option")).map(
+        (option) => option.textContent
+      );
+
+    it("offers to follow the collection's mode on a document", async () => {
+      mockRoutes({
+        maintenance: {
+          mode: null,
+          collectionMode: "self_maintained",
+          effective: "self_maintained",
+        },
+      });
+      const { container, unmount } = await renderPanel({
+        documentId: "doc-1",
+        canEdit: true,
+      });
+      expect(postMock).toHaveBeenCalledWith("/maintenanceModes.info", {
+        documentId: "doc-1",
+      });
+      expect(container.textContent).toContain(
+        "Self-maintained: when Slack contradicts this page, the Maintenance Agent drafts a change request for the owner to review."
+      );
+      expect(optionTexts(container)).toEqual([
+        "Follow collection (Self-maintained)",
+        "Manual",
+        "Self-maintained",
+      ]);
+      const select = container.querySelector("select") as HTMLSelectElement;
+      expect(select.value).toBe("");
+      await unmount();
+    });
+
+    it("follows a manual collection by default", async () => {
+      mockRoutes({});
+      const { container, unmount } = await renderPanel({
+        documentId: "doc-1",
+        canEdit: true,
+      });
+      expect(optionTexts(container)[0]).toBe("Follow collection (Manual)");
+      await unmount();
+    });
+
+    it("saves the chosen mode", async () => {
+      mockRoutes({});
+      const { container, unmount } = await renderPanel({
+        documentId: "doc-1",
+        canEdit: true,
+      });
+      mockRoutes({
+        maintenance: {
+          mode: "manual",
+          collectionMode: null,
+          effective: "manual",
+        },
+      });
+      const select = container.querySelector("select") as HTMLSelectElement;
+      await act(async () => {
+        select.value = "manual";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(postMock).toHaveBeenCalledWith("/maintenanceModes.set", {
+        documentId: "doc-1",
+        mode: "manual",
+      });
+      expect(select.value).toBe("manual");
+      await unmount();
+    });
+
+    it("has no follow option on a collection", async () => {
+      mockRoutes({});
+      const { container, unmount } = await renderPanel({
+        collectionId: "col-1",
+        canEdit: true,
+      });
+      expect(postMock).toHaveBeenCalledWith("/maintenanceModes.info", {
+        collectionId: "col-1",
+      });
+      expect(optionTexts(container)).toEqual(["Manual", "Self-maintained"]);
+      await unmount();
+    });
+
+    it("shows the effective mode as text to a read-only user", async () => {
+      mockRoutes({
+        maintenance: {
+          mode: null,
+          collectionMode: "self_maintained",
+          effective: "self_maintained",
+        },
+      });
+      const { container, unmount } = await renderPanel({
+        documentId: "doc-1",
+        canEdit: false,
+      });
+      expect(container.querySelector("select")).toBeNull();
+      expect(container.textContent).toContain("Maintenance mode");
+      expect(container.textContent).toContain("Self-maintained");
+      await unmount();
+    });
   });
 });
