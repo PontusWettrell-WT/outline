@@ -11,6 +11,7 @@ import {
 } from "sequelize-typescript";
 import { ChangeRequestStatus } from "plugins/verification/shared/changeRequests";
 import type { ChangeRequestPreviousProposal } from "plugins/verification/shared/changeRequests";
+import type { AgentConflict } from "plugins/verification/shared/types";
 import type { ProsemirrorData } from "@shared/types";
 import { DocumentValidation } from "@shared/validations";
 import { ValidationError } from "@server/errors";
@@ -62,6 +63,10 @@ class ChangeRequest extends IdModel<
 
   @Column(DataType.JSONB)
   previousProposal: ChangeRequestPreviousProposal | null;
+
+  /** The conflicts an agent's request fixes, null for a person's request. */
+  @Column(DataType.JSONB)
+  agentConflicts: AgentConflict[] | null;
 
   @Column(DataType.DATE)
   submittedAt: Date | null;

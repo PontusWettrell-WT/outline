@@ -13,6 +13,8 @@ import {
 } from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
 import { ChangeRequestStatus } from "../../shared/changeRequests";
+import type { AgentConflict } from "../../shared/types";
+import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
 
 const server = getTestServer();
@@ -23,6 +25,21 @@ const ServiceScopes = [
   "/api/changeRequests.serviceUpdate",
   "/api/changeRequests.serviceWithdraw",
 ];
+
+function conflict(overrides: Partial<AgentConflict> = {}): AgentConflict {
+  return {
+    channelId: "C123",
+    channelName: "support",
+    messageTs: "1734950000.000100",
+    messageText: "The office now opens at 9.",
+    permalink: "https://example.slack.com/archives/C123/p1734950000000100",
+    explanation: "The page says the office opens at 8.",
+    pageQuote: "Original text",
+    ...overrides,
+  };
+}
+
+const conflicts = [conflict()];
 
 async function servicePost(
   path: string,
@@ -91,6 +108,7 @@ describe("changeRequests.serviceCreate", () => {
       text: "Changed text",
       summary: "Fix the text",
       baseHash: hash,
+      conflicts,
     });
     const body = await res.json();
 
@@ -125,6 +143,7 @@ describe("changeRequests.serviceCreate", () => {
       text: "Changed text",
       summary: "Fix the text",
       baseHash: "stale",
+      conflicts,
     });
 
     expect(res.status).toEqual(409);
@@ -143,6 +162,7 @@ describe("changeRequests.serviceCreate", () => {
       text: await DocumentHelper.toMarkdown(document, { includeTitle: false }),
       summary: "Nothing",
       baseHash: hash,
+      conflicts,
     });
 
     expect(res.status).toEqual(400);
@@ -164,6 +184,7 @@ describe("changeRequests.serviceCreate", () => {
         text: "Changed text",
         summary: "Fix",
         baseHash: hash,
+        conflicts,
       },
       ["/api/verifications.serviceExpired"]
     );
@@ -181,9 +202,286 @@ describe("changeRequests.serviceCreate", () => {
       text: "Changed text",
       summary: "Fix",
       baseHash: hash,
+      conflicts,
     });
 
     expect(res.status).toEqual(403);
+  });
+});
+
+describe("changeRequests.serviceCreate conflicts", () => {
+  function createBody(documentId: string, hash: string) {
+    return {
+      documentId,
+      serviceName: "Maintenance Agent",
+      title: "Handbook",
+      text: "Changed text",
+      summary: "#support: Fix the text",
+      baseHash: hash,
+    };
+  }
+
+  it("stores the conflicts on the request", async () => {
+    const { admin, document, hash } = await setup();
+    const stored = [conflict(), conflict({ messageTs: "1734950001.000200" })];
+
+    const res = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      ...createBody(document.id, hash),
+      conflicts: stored,
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    const request = await ChangeRequest.findByPk(body.data.id, {
+      rejectOnEmpty: true,
+    });
+    expect(request.agentConflicts).toEqual(stored);
+  });
+
+  it("returns 400 without conflicts", async () => {
+    const { admin, document, hash } = await setup();
+
+    const res = await servicePost(
+      "/api/changeRequests.serviceCreate",
+      admin,
+      createBody(document.id, hash)
+    );
+
+    expect(res.status).toEqual(400);
+  });
+
+  it("returns 400 with an empty conflict list", async () => {
+    const { admin, document, hash } = await setup();
+
+    const res = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      ...createBody(document.id, hash),
+      conflicts: [],
+    });
+
+    expect(res.status).toEqual(400);
+  });
+
+  it("returns 400 with 21 conflicts", async () => {
+    const { admin, document, hash } = await setup();
+
+    const res = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      ...createBody(document.id, hash),
+      conflicts: Array.from({ length: 21 }, (_, i) =>
+        conflict({ messageTs: `1734950000.${i}` })
+      ),
+    });
+
+    expect(res.status).toEqual(400);
+    expect(
+      await ChangeRequest.count({ where: { documentId: document.id } })
+    ).toEqual(0);
+  });
+
+  it("returns 400 when a messageText is longer than 4000 characters", async () => {
+    const { admin, document, hash } = await setup();
+
+    const res = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      ...createBody(document.id, hash),
+      conflicts: [conflict({ messageText: "a".repeat(4001) })],
+    });
+
+    expect(res.status).toEqual(400);
+  });
+
+  it("returns 400 when an explanation or pageQuote is longer than 2000 characters", async () => {
+    const { admin, document, hash } = await setup();
+
+    const long = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      ...createBody(document.id, hash),
+      conflicts: [conflict({ explanation: "a".repeat(2001) })],
+    });
+    const quote = await servicePost(
+      "/api/changeRequests.serviceCreate",
+      admin,
+      {
+        ...createBody(document.id, hash),
+        conflicts: [conflict({ pageQuote: "a".repeat(2001) })],
+      }
+    );
+
+    expect(long.status).toEqual(400);
+    expect(quote.status).toEqual(400);
+  });
+});
+
+describe("changeRequests.serviceCreate round trip", () => {
+  const OrdinaryPage = [
+    "## Opening hours",
+    "",
+    "The office opens at **8** and closes at 17. See [the map](https://example.com/map).",
+    "",
+    "### Checklist",
+    "",
+    "- Bring your badge",
+    "- Sign in at the desk",
+    "",
+    "1. Open the door",
+    "2. Turn on the lights",
+    "",
+    "```",
+    "npm run start",
+    "```",
+    "",
+    "| Day | Hours |",
+    "| --- | --- |",
+    "| Monday | 8-17 |",
+    "| Friday | 8-15 |",
+    "",
+    "Ask the front desk if anything is unclear.",
+  ].join("\n");
+
+  async function ordinaryDocument() {
+    const { admin, owner, collection, team } = await setup();
+    const document = await buildDocument({
+      teamId: team.id,
+      userId: owner.id,
+      collectionId: collection.id,
+      title: "Office",
+      text: OrdinaryPage,
+    });
+    return { admin, document, hash: VerificationRules.contentHash(document) };
+  }
+
+  it("an ordinary page round-trips", async () => {
+    const { document } = await ordinaryDocument();
+    const stored = JSON.stringify(document.content);
+    for (const type of [
+      "heading",
+      "bullet_list",
+      "ordered_list",
+      "code_block",
+      "table",
+      "link",
+      "strong",
+    ]) {
+      expect(stored).toContain(`"type":"${type}"`);
+    }
+
+    await expect(
+      ChangeRequestService.assertRoundTrips(document)
+    ).resolves.toBeUndefined();
+  });
+
+  it("serviceCreate returns 200 on an ordinary page", async () => {
+    const { admin, document, hash } = await ordinaryDocument();
+    const text = await DocumentHelper.toMarkdown(document, {
+      includeTitle: false,
+    });
+
+    const res = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      documentId: document.id,
+      serviceName: "Maintenance Agent",
+      title: "Office",
+      text: text.replace("opens at **8**", "opens at **9**"),
+      summary: "#support: The office opens at 9",
+      baseHash: hash,
+      conflicts: [conflict({ pageQuote: "The office opens at 8" })],
+    });
+
+    expect(res.status).toEqual(200);
+  });
+
+  /** A page with a comment on its text, which markdown does not keep. */
+  async function commentedDocument() {
+    const { admin, owner, collection, team } = await setup();
+    const document = await buildDocument({
+      teamId: team.id,
+      userId: owner.id,
+      collectionId: collection.id,
+      title: "Handbook",
+      text: "Original text",
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              {
+                type: "text",
+                text: "Original text",
+                marks: [
+                  {
+                    type: "comment",
+                    attrs: {
+                      id: "5b0e5f6f-9b5e-4c1a-9a43-0f8cf4d0a001",
+                      userId: owner.id,
+                      resolved: false,
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    return { admin, document, hash: VerificationRules.contentHash(document) };
+  }
+
+  it("a page with content markdown drops does not round-trip", async () => {
+    const { document } = await commentedDocument();
+
+    await expect(
+      ChangeRequestService.assertRoundTrips(document)
+    ).rejects.toThrow("This page has content the agent can't edit safely");
+  });
+
+  it("serviceCreate returns 400 on a page that does not round-trip", async () => {
+    const { admin, document, hash } = await commentedDocument();
+
+    const res = await servicePost("/api/changeRequests.serviceCreate", admin, {
+      documentId: document.id,
+      serviceName: "Maintenance Agent",
+      title: "Handbook",
+      text: "Changed text",
+      summary: "#support: Fix the text",
+      baseHash: hash,
+      conflicts,
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(400);
+    expect(body.message).toEqual(
+      "This page has content the agent can't edit safely"
+    );
+    expect(
+      await ChangeRequest.count({ where: { documentId: document.id } })
+    ).toEqual(0);
+  });
+
+  it("serviceUpdate returns 400 on a page that does not round-trip", async () => {
+    const { admin, document, hash } = await commentedDocument();
+    const request = await buildChangeRequest({
+      teamId: document.teamId,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: admin.id,
+      status: ChangeRequestStatus.NeedsRebase,
+      baseHash: "old",
+    });
+
+    const res = await servicePost("/api/changeRequests.serviceUpdate", admin, {
+      id: request.id,
+      title: "Handbook",
+      text: "Changed text",
+      summary: "#support: Fix the text",
+      baseHash: hash,
+      conflicts,
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(400);
+    expect(body.message).toEqual(
+      "This page has content the agent can't edit safely"
+    );
+    await request.reload();
+    expect(request.status).toEqual(ChangeRequestStatus.NeedsRebase);
   });
 });
 
@@ -207,6 +505,7 @@ describe("changeRequests.serviceUpdate", () => {
       text: "Newer text",
       summary: "New summary",
       baseHash: hash,
+      conflicts,
     });
     const body = await res.json();
 
@@ -217,6 +516,58 @@ describe("changeRequests.serviceUpdate", () => {
     expect(request.baseHash).toEqual(hash);
     expect(request.title).toEqual("Handbook v3");
     expect(request.summary).toEqual("New summary");
+  });
+
+  it("serviceUpdate replaces the conflicts", async () => {
+    const { team, admin, document, hash } = await setup();
+    const request = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: admin.id,
+      status: ChangeRequestStatus.NeedsRebase,
+      baseHash: "old",
+      agentConflicts: [conflict({ messageTs: "1.1" })],
+    });
+    const replaced = [
+      conflict({ messageTs: "2.2" }),
+      conflict({ messageTs: "3.3", channelName: "ops" }),
+    ];
+
+    const res = await servicePost("/api/changeRequests.serviceUpdate", admin, {
+      id: request.id,
+      title: "Handbook v3",
+      text: "Newer text",
+      summary: "#support, #ops: New summary",
+      baseHash: hash,
+      conflicts: replaced,
+    });
+
+    expect(res.status).toEqual(200);
+    await request.reload();
+    expect(request.agentConflicts).toEqual(replaced);
+  });
+
+  it("serviceUpdate returns 400 without conflicts", async () => {
+    const { team, admin, document, hash } = await setup();
+    const request = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: admin.id,
+    });
+
+    const res = await servicePost("/api/changeRequests.serviceUpdate", admin, {
+      id: request.id,
+      title: "Handbook v3",
+      text: "Newer text",
+      summary: "New summary",
+      baseHash: hash,
+    });
+
+    expect(res.status).toEqual(400);
   });
 
   it("serviceUpdate returns 409 on a stale baseHash", async () => {
@@ -235,6 +586,7 @@ describe("changeRequests.serviceUpdate", () => {
       text: "Newer text",
       summary: "New summary",
       baseHash: "stale",
+      conflicts,
     });
 
     expect(res.status).toEqual(409);
@@ -257,6 +609,7 @@ describe("changeRequests.serviceUpdate", () => {
       text: "Newer text",
       summary: "New summary",
       baseHash: hash,
+      conflicts,
     });
 
     expect(res.status).toEqual(403);
@@ -292,7 +645,7 @@ describe("changeRequests.serviceWithdraw", () => {
     ).toEqual(1);
   });
 
-  it("serviceWithdraw on an ineligible document is refused", async () => {
+  it("serviceWithdraw on an archived document's request succeeds", async () => {
     const { team, admin, document } = await setup();
     const request = await buildChangeRequest({
       teamId: team.id,
@@ -310,15 +663,43 @@ describe("changeRequests.serviceWithdraw", () => {
         id: request.id,
       }
     );
+    const body = await res.json();
 
-    expect(res.status).toEqual(400);
+    expect(res.status).toEqual(200);
+    expect(body.data.status).toEqual("withdrawn");
     await request.reload();
-    expect(request.status).toEqual(ChangeRequestStatus.Open);
+    expect(request.status).toEqual(ChangeRequestStatus.Withdrawn);
     expect(
       await Event.count({
         where: { name: "changeRequests.withdraw", modelId: request.id },
       })
-    ).toEqual(0);
+    ).toEqual(1);
+  });
+
+  it("serviceWithdraw on a deleted document's request succeeds", async () => {
+    const { team, admin, document } = await setup();
+    const request = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: admin.id,
+    });
+    await document.destroy();
+
+    const res = await servicePost(
+      "/api/changeRequests.serviceWithdraw",
+      admin,
+      {
+        id: request.id,
+      }
+    );
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.status).toEqual("withdrawn");
+    await request.reload();
+    expect(request.status).toEqual(ChangeRequestStatus.Withdrawn);
   });
 
   it("refuses a request that is not its own", async () => {

@@ -174,6 +174,27 @@ const ServiceSummary = z
   .min(1, { error: "A summary is required" })
   .max(1000, { error: "The summary must be 1000 characters or less" });
 
+const ConflictText = (field: string, max: number) =>
+  z
+    .string()
+    .min(1, { error: `The ${field} is required` })
+    .max(max, { error: `The ${field} must be ${max} characters or less` });
+
+const ServiceConflicts = z
+  .array(
+    z.object({
+      channelId: ConflictText("channelId", 100),
+      channelName: ConflictText("channelName", 100),
+      messageTs: ConflictText("messageTs", 100),
+      messageText: ConflictText("messageText", 4000),
+      permalink: ConflictText("permalink", 2000),
+      explanation: ConflictText("explanation", 2000),
+      pageQuote: ConflictText("pageQuote", 2000),
+    })
+  )
+  .min(1, { error: "At least one conflict is required" })
+  .max(20, { error: "At most 20 conflicts are allowed" });
+
 export const ChangeRequestsServiceDocumentSchema = BaseSchema.extend({
   body: z.object({
     /** The document to read. */
@@ -208,6 +229,9 @@ export const ChangeRequestsServiceCreateSchema = BaseSchema.extend({
 
     /** The `hash` of the document the proposal is based on. */
     baseHash: z.string().min(1),
+
+    /** The Slack messages the proposal fixes. */
+    conflicts: ServiceConflicts,
   }),
 });
 
@@ -231,6 +255,9 @@ export const ChangeRequestsServiceUpdateSchema = BaseSchema.extend({
 
     /** The `hash` of the document the proposal is based on. */
     baseHash: z.string().min(1),
+
+    /** The Slack messages the proposal fixes. */
+    conflicts: ServiceConflicts,
   }),
 });
 

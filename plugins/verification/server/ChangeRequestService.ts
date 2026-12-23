@@ -29,6 +29,7 @@ import type {
   ChangeRequestEventName,
 } from "../shared/changeRequests";
 import { VerificationStatus } from "../shared/types";
+import type { AgentConflict } from "../shared/types";
 import { VerificationRules } from "./VerificationRules";
 import { VerificationService } from "./VerificationService";
 import type { VerificationActor } from "./VerificationService";
@@ -48,6 +49,8 @@ export interface ChangeRequestServiceProposal {
   summary: string;
   /** The hash of the document the proposal is based on. */
   baseHash: string;
+  /** The Slack messages the proposal fixes. */
+  conflicts: AgentConflict[];
 }
 
 /** What is needed to act on a request: the request and what it belongs to. */
@@ -180,6 +183,7 @@ export class ChangeRequestService {
     if (VerificationRules.contentHash(stored) !== proposal.baseHash) {
       throw DocumentConflictError("The document changed since you read it");
     }
+    await this.assertRoundTrips(stored);
 
     const content = stored.content ?? (await DocumentHelper.toJSON(stored));
     const now = new Date();
@@ -197,6 +201,7 @@ export class ChangeRequestService {
         baseHash: proposal.baseHash,
         title: proposal.title,
         content: this.contentFromMarkdown(proposal.text),
+        agentConflicts: proposal.conflicts,
         submittedAt: now,
         statusChangedAt: now,
       },
@@ -247,6 +252,7 @@ export class ChangeRequestService {
     if (VerificationRules.contentHash(stored) !== proposal.baseHash) {
       throw DocumentConflictError("The document changed since you read it");
     }
+    await this.assertRoundTrips(stored);
 
     const content = stored.content ?? (await DocumentHelper.toJSON(stored));
     request.baseTitle = stored.title;
@@ -255,6 +261,7 @@ export class ChangeRequestService {
     request.title = proposal.title;
     request.content = this.contentFromMarkdown(proposal.text);
     request.summary = proposal.summary;
+    request.agentConflicts = proposal.conflicts;
     request.previousProposal = null;
     request.status = ChangeRequestStatus.Open;
     request.statusChangedAt = new Date();
@@ -266,7 +273,9 @@ export class ChangeRequestService {
   }
 
   /**
-   * Withdraws an agent's own request that is Open or needs a rebase.
+   * Withdraws an agent's own request that is Open or needs a rebase, also
+   * when its document can no longer receive change requests, including when
+   * it was deleted.
    *
    * @param request the request.
    * @param user the user of the agent's API key, who created the request.
@@ -280,18 +289,15 @@ export class ChangeRequestService {
     user: User,
     actor: VerificationActor
   ): Promise<ChangeRequest> {
-    const stored = await this.lockAndReload(request, actor);
+    const stored = await this.lockAndReload(request, actor, {
+      includeDeleted: true,
+    });
     this.assertServiceOwn(request, user);
     if (
       request.status !== ChangeRequestStatus.Open &&
       request.status !== ChangeRequestStatus.NeedsRebase
     ) {
       throw ValidationError("This request can no longer be withdrawn");
-    }
-    if (!(await VerificationRules.isEligible(stored))) {
-      throw ValidationError(
-        "This document can no longer receive change requests"
-      );
     }
 
     request.status = ChangeRequestStatus.Withdrawn;
@@ -739,16 +745,18 @@ export class ChangeRequestService {
   private static async lockAndReload(
     request: ChangeRequest,
     actor: VerificationActor,
-    options: { includeState?: boolean } = {}
+    options: { includeState?: boolean; includeDeleted?: boolean } = {}
   ): Promise<Document> {
     const { transaction } = actor;
+    const paranoid = !options.includeDeleted;
     const stored = await Document.findByPk(request.documentId, {
       includeState: options.includeState,
+      paranoid,
       transaction,
       rejectOnEmpty: true,
     });
     await VerificationService.lockForDocument(stored, transaction);
-    await stored.reload({ transaction });
+    await stored.reload({ paranoid, transaction });
     await request.reload({ transaction, lock: transaction.LOCK.UPDATE });
     return stored;
   }
@@ -834,6 +842,25 @@ export class ChangeRequestService {
       .digest("hex");
   }
 
+  /**
+   * Checks that the stored content survives an export to markdown and back,
+   * so a proposal written as markdown cannot drop content the agent never saw.
+   *
+   * @param stored the document as stored.
+   * @throws ValidationError if the content changes on the way.
+   */
+  static async assertRoundTrips(stored: Document): Promise<void> {
+    const content = stored.content ?? (await DocumentHelper.toJSON(stored));
+    const roundTripped = this.contentFromMarkdown(
+      await DocumentHelper.toMarkdown(stored, { includeTitle: false })
+    );
+    if (canonicalJSON(roundTripped) !== canonicalJSON(content)) {
+      throw ValidationError(
+        "This page has content the agent can't edit safely"
+      );
+    }
+  }
+
   private static assertChanged(request: ChangeRequest) {
     // Compared with the base as shown, which is filled in when the document
     // had no stored content, rather than with the base hash.
@@ -872,4 +899,17 @@ export class ChangeRequestService {
       throw ValidationError("Only a Draft can be changed");
     }
   }
+}
+
+/** JSON with object keys sorted at every level, as JSONB does not keep order. */
+function canonicalJSON(value: unknown): string {
+  return JSON.stringify(value, (_key, inner: unknown) =>
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? Object.fromEntries(
+          Object.entries(inner as Record<string, unknown>).sort(([a], [b]) =>
+            a < b ? -1 : a > b ? 1 : 0
+          )
+        )
+      : inner
+  );
 }

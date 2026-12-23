@@ -126,8 +126,11 @@ export function registerChangeRequestServiceRoutes(router: Router) {
         VerificationService.actorFromContext(ctx)
       );
 
+      // The document may be archived or deleted, as a request on a page that
+      // can no longer receive change requests is withdrawn too.
       const document = await Document.findByPk(request.documentId, {
         userId: user.id,
+        paranoid: false,
         transaction: ctx.transaction,
         rejectOnEmpty: true,
       });

@@ -183,6 +183,20 @@ export enum MaintenanceMode {
 /** The author name of Change Requests drafted by the Maintenance Agent. */
 export const MaintenanceAgentName = "Maintenance Agent";
 
+/** A Slack message that contradicts a page, as fixed by an agent request. */
+export interface AgentConflict {
+  channelId: string;
+  channelName: string;
+  /** The Slack timestamp of the message. */
+  messageTs: string;
+  messageText: string;
+  permalink: string;
+  /** Why the message contradicts the page. */
+  explanation: string;
+  /** The contradicted text, quoted from the page. */
+  pageQuote: string;
+}
+
 /** The Maintenance mode of a document or collection. */
 export interface MaintenanceModeInfo {
   /** The target's own setting, or null when it follows its collection. */
