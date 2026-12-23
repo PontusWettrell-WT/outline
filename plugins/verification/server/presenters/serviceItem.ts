@@ -58,12 +58,17 @@ export async function presentServiceItem(
  * email are left out. The list is empty for an unowned document.
  *
  * @param verification the verification state of the document.
+ * @param options `excludeGuests` leaves guests out.
  * @returns the owners, ordered by name.
  */
 export async function findOwners(
-  verification: DocumentVerification
+  verification: DocumentVerification,
+  options: { excludeGuests?: boolean } = {}
 ): Promise<VerificationServiceOwner[]> {
-  return toOwners(await findOwnerUsers(verification));
+  const users = await findOwnerUsers(verification);
+  return toOwners(
+    options.excludeGuests ? users.filter((u) => !u.isGuest) : users
+  );
 }
 
 async function findOwnerUsers(

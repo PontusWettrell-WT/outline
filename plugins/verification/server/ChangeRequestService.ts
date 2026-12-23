@@ -610,7 +610,8 @@ export class ChangeRequestService {
   /**
    * Loads a change request the user is allowed to see. A request is hidden,
    * as if missing, when the user cannot read its document, the document is not
-   * eligible, or it is someone else's Draft.
+   * eligible, or it is someone else's Draft, or the user is a guest and the request is
+   * service-authored.
    *
    * @param id the request id.
    * @param user the person loading it.
@@ -648,7 +649,9 @@ export class ChangeRequestService {
       (!options.allowIneligible &&
         !(await VerificationRules.isEligible(document))) ||
       (request.status === ChangeRequestStatus.Draft &&
-        request.authorUserId !== user.id)
+        request.authorUserId !== user.id) ||
+      // Agent requests quote Slack, which guests may not see.
+      (request.authorUserId === null && user.isGuest)
     ) {
       throw NotFoundError("Change request not found");
     }

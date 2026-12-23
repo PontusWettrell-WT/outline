@@ -1,4 +1,4 @@
-import { CollectionPermission } from "@shared/types";
+import { CollectionPermission, DocumentPermission } from "@shared/types";
 import {
   ChangeRequest,
   ChangeRequestComment,
@@ -13,6 +13,7 @@ import {
   buildCollection,
   buildDocument,
   buildDraftDocument,
+  buildGuestUser,
   buildTeam,
   buildUser,
 } from "@server/test/factories";
@@ -872,4 +873,77 @@ it("hashOf matches contentHash for the stored document", async () => {
   expect(VerificationRules.hashOf(document.title, document.content)).toEqual(
     VerificationRules.contentHash(document)
   );
+});
+
+describe("service-authored requests and guests", () => {
+  async function build() {
+    const { team, creator, document } = await setup();
+    const guest = await buildGuestUser({ teamId: team.id });
+    await UserMembership.create({
+      userId: guest.id,
+      documentId: document.id,
+      createdById: creator.id,
+      permission: DocumentPermission.Read,
+    });
+    const member = await buildUser({ teamId: team.id });
+    const agent = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: creator.id,
+      status: ChangeRequestStatus.Open,
+      submittedAt: new Date(),
+    });
+    return { team, creator, document, guest, member, agent };
+  }
+
+  it("hides an agent request from a guest and shows it to a member", async () => {
+    const { document, guest, member, agent } = await build();
+
+    for (const [user, status] of [
+      [guest, 404],
+      [member, 200],
+    ] as const) {
+      const info = await server.post("/api/changeRequests.info", user, {
+        body: { id: agent.id },
+      });
+      expect(info.status).toEqual(status);
+      const comment = await server.post("/api/changeRequests.comment", user, {
+        body: { id: agent.id, text: "Hello" },
+      });
+      expect(comment.status).toEqual(status);
+      const list = await server.post("/api/changeRequests.list", user, {
+        body: { documentId: document.id },
+      });
+      const body = await list.json();
+      expect(list.status).toEqual(200);
+      expect(body.data).toHaveLength(status === 200 ? 1 : 0);
+      expect(body.pagination.total).toEqual(status === 200 ? 1 : 0);
+    }
+  });
+
+  it("keeps a guest's own request visible to the guest", async () => {
+    const { team, document, guest } = await build();
+    const own = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: guest.id,
+      createdById: guest.id,
+      status: ChangeRequestStatus.Open,
+      submittedAt: new Date(),
+    });
+
+    const info = await server.post("/api/changeRequests.info", guest, {
+      body: { id: own.id },
+    });
+    const list = await server.post("/api/changeRequests.list", guest, {
+      body: { documentId: document.id },
+    });
+
+    expect(info.status).toEqual(200);
+    expect((await list.json()).data.map((r: { id: string }) => r.id)).toEqual([
+      own.id,
+    ]);
+  });
 });

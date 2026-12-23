@@ -89,10 +89,13 @@ export function eligibleDocumentInclude(
  * caller decides which documents are eligible and readable.
  *
  * @param documentIds the documents to count for.
+ * @param options `includeService: false` leaves out service-authored requests,
+ * for guests. Defaults to true.
  * @returns the count by document id. Documents with none are absent.
  */
 export async function countOpenChangeRequests(
-  documentIds: string[]
+  documentIds: string[],
+  options: { includeService?: boolean } = {}
 ): Promise<Map<string, number>> {
   if (!documentIds.length) {
     return new Map();
@@ -102,7 +105,13 @@ export async function countOpenChangeRequests(
       "documentId",
       [Sequelize.fn("COUNT", Sequelize.col("id")), "count"],
     ],
-    where: { documentId: documentIds, status: ChangeRequestStatus.Open },
+    where: {
+      documentId: documentIds,
+      status: ChangeRequestStatus.Open,
+      ...(options.includeService === false
+        ? { authorUserId: { [Op.ne]: null } }
+        : {}),
+    },
     group: ["documentId"],
     raw: true,
   })) as unknown as { documentId: string; count: string }[];

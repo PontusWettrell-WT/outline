@@ -16,6 +16,10 @@ import {
   buildChangeRequest,
   buildCollection,
   buildDocument,
+  buildDocumentVerification,
+  buildGroup,
+  buildGroupUser,
+  buildGuestUser,
   buildTeam,
   buildUser,
 } from "@server/test/factories";
@@ -27,6 +31,7 @@ import {
   MaintenanceMode,
 } from "../../shared/types";
 import type { AgentConflict } from "../../shared/types";
+import { presentChangeRequestServiceItem } from "../presenters/changeRequestServiceItem";
 import { ChangeRequestService } from "../ChangeRequestService";
 import { VerificationRules } from "../VerificationRules";
 
@@ -878,5 +883,59 @@ describe("changeRequests.serviceRebaseDue", () => {
       "/api/verifications.serviceDriftDue",
     ]);
     expect([401, 403]).toContain(res.status);
+  });
+});
+
+describe("service item recipients for an agent request", () => {
+  it("leaves a guest owner out and keeps a member owner", async () => {
+    const { team, admin, document } = await setup();
+    const guest = await buildGuestUser({ teamId: team.id });
+    const member = await buildUser({ teamId: team.id });
+    const group = await buildGroup({ teamId: team.id });
+    for (const user of [guest, member]) {
+      await buildGroupUser({
+        teamId: team.id,
+        groupId: group.id,
+        userId: user.id,
+      });
+    }
+    const verification = await buildDocumentVerification({
+      teamId: team.id,
+      documentId: document.id,
+      ownerUserId: null,
+      ownerGroupId: group.id,
+    });
+    const request = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      authorUserId: null,
+      authorServiceName: MaintenanceAgentName,
+      createdById: admin.id,
+      status: ChangeRequestStatus.Open,
+    });
+    const personRequest = await buildChangeRequest({
+      teamId: team.id,
+      documentId: document.id,
+      createdById: admin.id,
+      status: ChangeRequestStatus.Open,
+    });
+
+    const present = async (r: ChangeRequest) =>
+      (
+        await presentChangeRequestServiceItem({
+          request: r,
+          document,
+          verification,
+          event: "changeRequests.create",
+          comment: null,
+        })
+      ).recipients.map((recipient) => recipient.email);
+
+    expect(await present(request)).toEqual([member.email]);
+    const forPerson = await present(personRequest);
+    expect(forPerson).toHaveLength(2);
+    expect(forPerson).toEqual(
+      expect.arrayContaining([guest.email, member.email])
+    );
   });
 });

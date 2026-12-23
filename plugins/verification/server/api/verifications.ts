@@ -257,7 +257,8 @@ router.post(
       verifications.map((v) => [v.documentId, v.unownedAt])
     );
     const openCounts = await countOpenChangeRequests(
-      results.map((document) => document.id)
+      results.map((document) => document.id),
+      { includeService: !user.isGuest }
     );
 
     const data: UnownedDocumentItem[] = results.map((document) => ({
@@ -509,10 +510,13 @@ async function findMyChangeRequests(
             teamId: user.teamId,
             documentId: [...ownedById.keys()],
             status: ChangeRequestStatus.Open,
-            [Op.or]: [
-              { authorUserId: null },
-              { authorUserId: { [Op.ne]: user.id } },
-            ],
+            // Agent requests quote Slack, which guests may not see.
+            [Op.or]: user.isGuest
+              ? [{ authorUserId: { [Op.ne]: user.id } }]
+              : [
+                  { authorUserId: null },
+                  { authorUserId: { [Op.ne]: user.id } },
+                ],
           },
           include: [{ model: User.unscoped(), as: "authorUser" }],
           order: [

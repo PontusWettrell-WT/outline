@@ -1,5 +1,5 @@
 import { addDays, addMonths, subMonths } from "date-fns";
-import { CollectionPermission } from "@shared/types";
+import { CollectionPermission, DocumentPermission } from "@shared/types";
 import {
   Document,
   DocumentVerification,
@@ -110,6 +110,43 @@ describe("#verifications.info", () => {
 
     expect(res.status).toEqual(200);
     expect(body.data.openChangeRequestCount).toEqual(2);
+  });
+
+  it("leaves agent requests out of a guest's count but not a member's", async () => {
+    const { team, creator, document } = await setup();
+    const guest = await buildGuestUser({ teamId: team.id });
+    await UserMembership.create({
+      userId: guest.id,
+      documentId: document.id,
+      createdById: creator.id,
+      permission: DocumentPermission.Read,
+    });
+    const member = await buildViewer({ teamId: team.id });
+    const base = { teamId: team.id, documentId: document.id };
+    await buildChangeRequest({
+      ...base,
+      authorUserId: null,
+      authorServiceName: "Maintenance Agent",
+      createdById: creator.id,
+      status: ChangeRequestStatus.Open,
+    });
+    await buildChangeRequest({
+      ...base,
+      authorUserId: guest.id,
+      createdById: guest.id,
+      status: ChangeRequestStatus.Open,
+    });
+
+    const count = async (user: typeof guest) => {
+      const res = await server.post("/api/verifications.info", user, {
+        body: { documentId: document.id },
+      });
+      expect(res.status).toEqual(200);
+      return (await res.json()).data.openChangeRequestCount;
+    };
+
+    expect(await count(guest)).toEqual(1);
+    expect(await count(member)).toEqual(2);
   });
 
   it("returns proposeChange true for a viewer and false for an ineligible document", async () => {
@@ -1355,6 +1392,50 @@ describe("#verifications.mine", () => {
     expect(res.status).toEqual(401);
   });
   describe("change requests", () => {
+    it("leaves agent requests out of a guest owner's review rows", async () => {
+      const { team, creator, collection } = await setup();
+      const guest = await buildGuestUser({ teamId: team.id });
+      const member = await buildUser({ teamId: team.id });
+      const guestOwned = await buildOwned(
+        team,
+        collection,
+        creator.id,
+        { ownerUserId: guest.id },
+        { title: "Guest owned" }
+      );
+      const memberOwned = await buildOwned(
+        team,
+        collection,
+        creator.id,
+        { ownerUserId: member.id },
+        { title: "Member owned" }
+      );
+      for (const document of [guestOwned, memberOwned]) {
+        await buildChangeRequest({
+          teamId: team.id,
+          documentId: document.id,
+          authorUserId: null,
+          authorServiceName: "Maintenance Agent",
+          createdById: creator.id,
+          status: ChangeRequestStatus.Open,
+          submittedAt: new Date(),
+        });
+      }
+
+      const ids = async (user: typeof guest) => {
+        const res = await server.post("/api/verifications.mine", user, {
+          body: {},
+        });
+        expect(res.status).toEqual(200);
+        return (await res.json()).data.changeRequests.map(
+          (item: MyChangeRequestItem) => item.documentId
+        );
+      };
+
+      expect(await ids(guest)).toEqual([]);
+      expect(await ids(member)).toEqual([memberOwned.id]);
+    });
+
     it("lists Open requests on owned documents as review, not the caller's own", async () => {
       const { team, creator, collection } = await setup();
       const user = await buildUser({ teamId: team.id });

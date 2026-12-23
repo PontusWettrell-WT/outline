@@ -52,6 +52,9 @@ export async function presentChangeRequestServiceItem({
       ? [{ name: author.name, email: author.email }]
       : [];
 
+  // Agent requests quote Slack, which guests may not see.
+  const ownerOptions = { excludeGuests: request.authorUserId === null };
+
   let recipients: VerificationServiceOwner[];
   switch (event) {
     case "changeRequests.accept":
@@ -62,7 +65,7 @@ export async function presentChangeRequestServiceItem({
     case "changeRequests.comment": {
       const everyone = [
         ...authorRecipients,
-        ...(await findOwners(verification)),
+        ...(await findOwners(verification, ownerOptions)),
       ];
       const seen = new Set<string>(
         commenter?.email ? [commenter.email.toLowerCase()] : []
@@ -78,7 +81,7 @@ export async function presentChangeRequestServiceItem({
       break;
     }
     default:
-      recipients = await findOwners(verification);
+      recipients = await findOwners(verification, ownerOptions);
   }
 
   return {

@@ -110,6 +110,8 @@ router.post(
         { authorUserId: user.id },
       ],
       ...(statuses ? { status: { [Op.in]: statuses } } : {}),
+      // Agent requests quote Slack, which guests may not see.
+      ...(user.isGuest ? { authorUserId: { [Op.ne]: null } } : {}),
     };
 
     const [requests, total, verification] = await Promise.all([

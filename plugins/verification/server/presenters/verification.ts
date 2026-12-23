@@ -53,7 +53,9 @@ export async function presentVerification(
     VerificationRules.effectivePeriodMonths(verification, document),
     VerificationRules.validUntil(verification, document),
     eligible
-      ? countOpenChangeRequests([document.id])
+      ? countOpenChangeRequests([document.id], {
+          includeService: !user.isGuest,
+        })
       : new Map<string, number>(),
   ]);
 
