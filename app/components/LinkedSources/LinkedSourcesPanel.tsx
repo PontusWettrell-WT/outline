@@ -44,8 +44,59 @@ export function LinkedSourcesPanel({
       ? t("Self-maintained")
       : t("Manual");
 
+  const info = maintenance.info;
+  const maintenanceSection =
+    info || maintenance.error ? (
+      <Section>
+        <SectionTitle>{t("Maintenance mode")}</SectionTitle>
+        {info ? (
+          <>
+            <Note>
+              {t(
+                "Self-maintained: when Slack contradicts this page, the Maintenance Agent drafts a change request for the owner to review."
+              )}
+            </Note>
+            {canEdit ? (
+              <Select
+                aria-label={t("Maintenance mode")}
+                value={info.mode ?? ""}
+                disabled={maintenance.saving}
+                onChange={(event) =>
+                  maintenance.setMode(
+                    (event.target.value || null) as MaintenanceMode | null
+                  )
+                }
+              >
+                {documentId ? (
+                  <option value="">
+                    {t("Follow collection ({{ mode }})", {
+                      mode: modeLabel(info.collectionMode),
+                    })}
+                  </option>
+                ) : null}
+                <option value={MaintenanceMode.Manual}>{t("Manual")}</option>
+                <option value={MaintenanceMode.SelfMaintained}>
+                  {t("Self-maintained")}
+                </option>
+              </Select>
+            ) : (
+              <Note>{modeLabel(info.effective)}</Note>
+            )}
+          </>
+        ) : null}
+        {maintenance.error ? (
+          <ErrorText role="alert">{maintenance.error}</ErrorText>
+        ) : null}
+      </Section>
+    ) : null;
+
   if (!channels) {
-    return error ? <ErrorText role="alert">{error}</ErrorText> : null;
+    return maintenanceSection || error ? (
+      <Panel>
+        {maintenanceSection}
+        {error ? <ErrorText role="alert">{error}</ErrorText> : null}
+      </Panel>
+    ) : null;
   }
 
   const linked = new Set(channels.map((channel) => channel.channelId));
@@ -63,45 +114,7 @@ export function LinkedSourcesPanel({
 
   return (
     <Panel>
-      {maintenance.info ? (
-        <Section>
-          <SectionTitle>{t("Maintenance mode")}</SectionTitle>
-          <Note>
-            {t(
-              "Self-maintained: when Slack contradicts this page, the Maintenance Agent drafts a change request for the owner to review."
-            )}
-          </Note>
-          {canEdit ? (
-            <Select
-              aria-label={t("Maintenance mode")}
-              value={maintenance.info.mode ?? ""}
-              disabled={maintenance.saving}
-              onChange={(event) =>
-                maintenance.setMode(
-                  (event.target.value || null) as MaintenanceMode | null
-                )
-              }
-            >
-              {documentId ? (
-                <option value="">
-                  {t("Follow collection ({{ mode }})", {
-                    mode: modeLabel(maintenance.info.collectionMode),
-                  })}
-                </option>
-              ) : null}
-              <option value={MaintenanceMode.Manual}>{t("Manual")}</option>
-              <option value={MaintenanceMode.SelfMaintained}>
-                {t("Self-maintained")}
-              </option>
-            </Select>
-          ) : (
-            <Note>{modeLabel(maintenance.info.effective)}</Note>
-          )}
-          {maintenance.error ? (
-            <ErrorText role="alert">{maintenance.error}</ErrorText>
-          ) : null}
-        </Section>
-      ) : null}
+      {maintenanceSection}
       {notConnected ? (
         <Note>
           {t("Slack isn't connected yet. Ask an admin to set it up.")}

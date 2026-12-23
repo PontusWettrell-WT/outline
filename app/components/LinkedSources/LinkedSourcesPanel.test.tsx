@@ -31,6 +31,8 @@ type Routes = {
   channels?: unknown[];
   channelsFail?: boolean;
   maintenance?: unknown;
+  listFail?: boolean;
+  maintenanceFail?: boolean;
 };
 
 const manualInfo = { mode: null, collectionMode: null, effective: "manual" };
@@ -40,10 +42,18 @@ function mockRoutes({
   channels = [],
   channelsFail,
   maintenance = manualInfo,
+  listFail,
+  maintenanceFail,
 }: Routes) {
   postMock.mockImplementation((async (path: string) => {
     if (path.startsWith("/maintenanceModes.")) {
+      if (maintenanceFail) {
+        throw new Error("mode boom");
+      }
       return { data: maintenance };
+    }
+    if (path === "/linkedSources.list" && listFail) {
+      throw new Error("list boom");
     }
     if (path === "/linkedSources.list") {
       return { data: list };
@@ -325,9 +335,9 @@ describe("LinkedSourcesPanel", () => {
     it("shows the effective mode as text to a read-only user", async () => {
       mockRoutes({
         maintenance: {
-          mode: null,
+          mode: "manual",
           collectionMode: "self_maintained",
-          effective: "self_maintained",
+          effective: "manual",
         },
       });
       const { container, unmount } = await renderPanel({
@@ -335,8 +345,35 @@ describe("LinkedSourcesPanel", () => {
         canEdit: false,
       });
       expect(container.querySelector("select")).toBeNull();
-      expect(container.textContent).toContain("Maintenance mode");
-      expect(container.textContent).toContain("Self-maintained");
+      const title = Array.from(container.querySelectorAll("div")).find(
+        (el) => el.textContent === "Maintenance mode"
+      );
+      expect(title?.parentElement?.lastElementChild?.textContent).toBe(
+        "Manual"
+      );
+      await unmount();
+    });
+
+    it("shows an error when the mode fails to load", async () => {
+      mockRoutes({ maintenanceFail: true });
+      const { container, unmount } = await renderPanel({
+        documentId: "doc-1",
+        canEdit: true,
+      });
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+        "mode boom"
+      );
+      await unmount();
+    });
+
+    it("shows the mode even when the channel list fails", async () => {
+      mockRoutes({ listFail: true });
+      const { container, unmount } = await renderPanel({
+        documentId: "doc-1",
+        canEdit: true,
+      });
+      expect(container.querySelector("select")).not.toBeNull();
+      expect(container.textContent).toContain("list boom");
       await unmount();
     });
   });
