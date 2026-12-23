@@ -36,8 +36,8 @@ const MaxChannelResults = 50;
  * @param transaction an optional transaction to read within.
  * @returns the collection or document, and the collection a document is in.
  */
-async function loadTarget(
-  ctx: Context<T.LinkedSourcesListReq>,
+export async function loadTarget(
+  ctx: Context<{ body: { collectionId?: string; documentId?: string } }>,
   action: "read" | "update",
   tx?: Transaction
 ) {

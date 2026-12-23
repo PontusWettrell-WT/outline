@@ -55,6 +55,7 @@ export { default as ChangeRequest } from "./ChangeRequest";
 export { default as ChangeRequestComment } from "./ChangeRequestComment";
 
 export { default as LinkedSource } from "./LinkedSource";
+export { default as MaintenanceSetting } from "./MaintenanceSetting";
 
 export { default as SlackChannel } from "./SlackChannel";
 

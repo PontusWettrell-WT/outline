@@ -174,6 +174,25 @@ export enum LinkedSourceKind {
   SlackChannel = "slack_channel",
 }
 
+/** How a document's page is kept up to date when it is found Outdated. */
+export enum MaintenanceMode {
+  Manual = "manual",
+  SelfMaintained = "self_maintained",
+}
+
+/** The author name of Change Requests drafted by the Maintenance Agent. */
+export const MaintenanceAgentName = "Maintenance Agent";
+
+/** The Maintenance mode of a document or collection. */
+export interface MaintenanceModeInfo {
+  /** The target's own setting, or null when it follows its collection. */
+  mode: MaintenanceMode | null;
+  /** The collection's setting; equal to `mode` for a collection target. */
+  collectionMode: MaintenanceMode | null;
+  /** The mode that applies: own, else the collection's, else manual. */
+  effective: MaintenanceMode;
+}
+
 /** A channel that applies to a document, directly or through its collection. */
 export interface EffectiveChannel {
   channelId: string;
